@@ -168,6 +168,8 @@ static void VKAPI_CALL at_vk_destroy_device(VkDevice device, const VkAllocationC
 
 static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc_addr(VkDevice device, const char *name)
 {
+    if (!strcmp(name, "vkGetDeviceProcAddr"))
+        return (PFN_vkVoidFunction)at_vk_get_device_proc_addr;
     if (!strcmp(name, "vkQueuePresentKHR"))
         return (PFN_vkVoidFunction)at_vk_queue_present;
     if (!strcmp(name, "vkDestroySwapchainKHR"))
@@ -179,10 +181,21 @@ static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc_addr(VkDevice device,
 
 static PFN_vkVoidFunction VKAPI_CALL at_vk_get_instance_proc_addr(VkInstance instance, const char *name)
 {
+    if (!strcmp(name, "vkGetInstanceProcAddr"))
+        return (PFN_vkVoidFunction)at_vk_get_instance_proc_addr;
     if (!strcmp(name, "vkGetDeviceProcAddr"))
         return (PFN_vkVoidFunction)at_vk_get_device_proc_addr;
 
-    return OBS_GetInstanceProcAddr(instance, name);
+    PFN_vkVoidFunction original = OBS_GetInstanceProcAddr(instance, name);
+    if (instance && original) {
+        if (!strcmp(name, "vkQueuePresentKHR"))
+            return (PFN_vkVoidFunction)at_vk_queue_present;
+        if (!strcmp(name, "vkDestroySwapchainKHR"))
+            return (PFN_vkVoidFunction)at_vk_destroy_swapchain;
+        if (!strcmp(name, "vkDestroyDevice"))
+            return (PFN_vkVoidFunction)at_vk_destroy_device;
+    }
+    return original;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL AT_Negotiate(VkNegotiateLayerInterface *nli)
