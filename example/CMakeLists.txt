@@ -32,8 +32,11 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
         ${CMAKE_CURRENT_BINARY_DIR}/resources/note_section.S
         @ONLY
     )
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/resources/note_section.S"
+        PROPERTIES OBJECT_DEPENDS "${CONFIG_JSON_PATH}")
     set(ASM_FILE ${CMAKE_CURRENT_BINARY_DIR}/resources/note_section.S)
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json")
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json" RAW_JSON_CONTENT)
         string(REGEX REPLACE "\n" " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")
         string(REGEX REPLACE "[ ]+" " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")

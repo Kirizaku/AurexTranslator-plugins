@@ -40,6 +40,8 @@ function(add_linux_plugin)
         ${CMAKE_CURRENT_BINARY_DIR}/note_section_32.S
         @ONLY
     )
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/note_section_32.S"
+        PROPERTIES OBJECT_DEPENDS "${CONFIG_JSON_PATH}")
 
     add_library(${TARGET_NAME} SHARED
         ${COMMON_SOURCES}
@@ -87,6 +89,7 @@ function(add_windows_plugin)
     )
     set(ARCH_DEF BUILD_X32)
 
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json")
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json" RAW_JSON_CONTENT)
     string(REGEX REPLACE "\n"    " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")
     string(REGEX REPLACE "[ ]+" " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")

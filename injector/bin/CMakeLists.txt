@@ -38,6 +38,8 @@ function(add_linux_executable BITNESS)
         ${CMAKE_CURRENT_BINARY_DIR}/note_section_${BITNESS}.S
         @ONLY
     )
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/note_section_${BITNESS}.S"
+        PROPERTIES OBJECT_DEPENDS "${CONFIG_JSON_PATH}")
     target_sources(${TARGET_NAME} PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/note_section_${BITNESS}.S)
 
     set_target_properties(${TARGET_NAME} PROPERTIES
@@ -64,6 +66,7 @@ function(add_windows_executable)
 
     target_include_directories(at-injector PRIVATE ${COMMON_INCLUDE_DIR})
 
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json")
     file(READ "${CMAKE_CURRENT_SOURCE_DIR}/resources/metadata.json" RAW_JSON_CONTENT)
     string(REGEX REPLACE "\n" " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")
     string(REGEX REPLACE "[ ]+" " " RAW_JSON_CONTENT "${RAW_JSON_CONTENT}")
