@@ -84,6 +84,7 @@ function(add_linux_plugin BITNESS)
     set_source_files_properties(
         ${CMAKE_CURRENT_BINARY_DIR}/note_section_${BITNESS}.S
         PROPERTIES COMPILE_FLAGS "${ARCH_FLAG} -fPIC -Wa,--noexecstack"
+        OBJECT_DEPENDS "${CONFIG_JSON_PATH}"
     )
 
     set_target_properties(${TARGET_NAME} PROPERTIES

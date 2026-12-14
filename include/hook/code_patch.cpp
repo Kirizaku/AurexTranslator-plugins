@@ -121,10 +121,12 @@ bool write_code(uintptr_t addr, const void* bytes, size_t n)
 
 #ifdef _WIN32
     DWORD oldProt = 0;
-    VirtualProtect(reinterpret_cast<void*>(addr), n, PAGE_EXECUTE_READWRITE, &oldProt);
+    if (!VirtualProtect(reinterpret_cast<void*>(addr), n, PAGE_EXECUTE_READWRITE, &oldProt))
+        return false;
 #else
     int oldProt = 0;
-    set_protection(reinterpret_cast<void*>(addr), n, PROT_READ | PROT_WRITE | PROT_EXEC, &oldProt);
+    if (!set_protection(reinterpret_cast<void*>(addr), n, PROT_READ | PROT_WRITE | PROT_EXEC, &oldProt))
+        return false;
 #endif
 
     const uint8_t* src = static_cast<const uint8_t*>(bytes);

@@ -54,7 +54,7 @@ void* find_pattern(const void* start, size_t size,
 
 #if defined(__linux__)
 void* find_export(void* module_base, const char* target);
-void set_protection(void* addr, size_t size, int prot, int* old_prot = nullptr);
+bool set_protection(void* addr, size_t size, int prot, int* old_prot = nullptr);
 
 extern bool g_is_wine;
 bool detect_wine();

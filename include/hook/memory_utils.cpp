@@ -419,7 +419,7 @@ static int get_page_protection(void* addr)
 }
 
 // Change protection of the page(s) covering [addr, addr+size)
-void set_protection(void* addr, size_t size, int prot, int* old_prot)
+bool set_protection(void* addr, size_t size, int prot, int* old_prot)
 {
     const uintptr_t page_addr = reinterpret_cast<uintptr_t>(addr) & ~static_cast<uintptr_t>(PAGE_SIZE - 1);
     const size_t    total     = reinterpret_cast<uintptr_t>(addr) + size - page_addr;
@@ -427,7 +427,7 @@ void set_protection(void* addr, size_t size, int prot, int* old_prot)
     if (old_prot)
         *old_prot = get_page_protection(addr);
 
-    mprotect(reinterpret_cast<void*>(page_addr), total, prot);
+    return mprotect(reinterpret_cast<void*>(page_addr), total, prot) == 0;
 }
 
 #else   // _WIN32
