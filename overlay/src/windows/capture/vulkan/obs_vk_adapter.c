@@ -213,10 +213,28 @@ static void VKAPI_CALL at_vk_destroy_swapchain(VkDevice device, VkSwapchainKHR s
     ReleaseSRWLockExclusive(&capture_lock);
 }
 
+static VkResult VKAPI_CALL at_vk_create_instance(const VkInstanceCreateInfo *info,
+                                                 const VkAllocationCallbacks *allocator,
+                                                 VkInstance *instance)
+{
+    const VkResult result = OBS_CreateInstance(info, allocator, instance);
+    if (result == VK_SUCCESS) {
+        /* Dispatch pointers can remain in use when AT attaches to a running game */
+        HMODULE module;
+        if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                               GET_MODULE_HANDLE_EX_FLAG_PIN,
+                               (LPCSTR)&at_vk_create_instance, &module)) {
+            hlog("vk-capture: failed to retain the Vulkan layer (%lu)", GetLastError());
+        }
+    }
+    return result;
+}
+
 static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc(VkDevice device, const char *name);
 static PFN_vkVoidFunction VKAPI_CALL at_vk_get_instance_proc(VkInstance instance, const char *name)
 {
     PFN_vkVoidFunction orig = OBS_GetInstanceProcAddr(instance, name);
+    if (!strcmp(name, "vkCreateInstance") && orig) return (PFN_vkVoidFunction)at_vk_create_instance;
     if (!strcmp(name, "vkGetInstanceProcAddr")) return (PFN_vkVoidFunction)at_vk_get_instance_proc;
     if (!strcmp(name, "vkGetDeviceProcAddr")) return (PFN_vkVoidFunction)at_vk_get_device_proc;
     if (!strcmp(name, "vkDestroyDevice") && orig) return (PFN_vkVoidFunction)at_vk_destroy_device;
