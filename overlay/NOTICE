@@ -4,9 +4,9 @@
 
 License: GPL-2.0-or-later. See LICENSE for the full text.
 
-This project incorporates code from three upstream projects. Each file we
+This project incorporates code from four upstream projects. Each file we
 modified carries a header naming its specific origin and what changed;
-this file is just a short index. MIT and zlib are permissive and
+this file is just a short index. MIT, BSD-3-Clause and zlib are
 compatible with GPL-2.0-or-later; their copyright notices are given
 below, and the full license texts ship with binary releases.
 
@@ -41,12 +41,25 @@ below, and the full license texts ship with binary releases.
     LD_PRELOAD shim and musl support: src/linux/inject/shim.cpp,
     src/linux/inject/elfhacks.c (eh_dyn_addr()).
 
+  - ReShade — BSD-3-Clause
+    https://github.com/crosire/reshade
+    Copyright (C) 2014 Patrick Mours
+    Windows input handling follows source/input_windows.cpp; DirectInput 8
+    filtering follows source/windows/dinput8.cpp. The required license text
+    is included in ../data/THIRD-PARTY-LICENSES.
+
 
 Bundled / required third-party code
 ------------------------------------------------------------------------
 
   - Dear ImGui by Omar Cornut and contributors — MIT license.
     Bundled in third_party/imgui (see third_party/imgui/LICENSE.txt).
+
+  - imgui-filebrowser by Zhuang Guan (AirGuanZ) — MIT license.
+    https://github.com/AirGuanZ/imgui-filebrowser
+    Bundled unmodified in third_party/imgui-filebrowser
+    (see third_party/imgui-filebrowser/LICENSE). Used by the overlay
+    settings to pick a font file from the file system.
 
   - Microsoft Detours — MIT license. https://github.com/microsoft/Detours
     Windows builds only. Bundled unmodified in third_party/detours

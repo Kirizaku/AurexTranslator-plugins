@@ -20,6 +20,7 @@
 
 /* D3D9 overlay renderer and hook integration */
 
+#include "win_input.h"
 #include <d3d9.h>
 #include <d3d11.h>
 #include <dxgi.h>
@@ -50,6 +51,7 @@ struct D9State {
     bool              imgui_ok = false;
     int               width    = 0;
     int               height   = 0;
+    HWND              window   = nullptr;
 
 };
 
@@ -129,6 +131,13 @@ void draw_overlay()
 
     if (g.dev->BeginScene() != D3D_OK) return;
     ImGui_ImplDX9_NewFrame();
+    HWND window = g.window;
+    if (!window) {
+        D3DDEVICE_CREATION_PARAMETERS creation{};
+        if (SUCCEEDED(g.dev->GetCreationParameters(&creation)))
+            window = creation.hFocusWindow;
+    }
+    at::win_input_feed(io, window, g.width, g.height);
     ImGui::NewFrame();
     build_ui();
     ImGui::Render();
@@ -140,7 +149,7 @@ void draw_overlay()
 // Per-present
 // ===============================================================
 
-void draw_obs_present(IDirect3DDevice9* dev)
+void draw_obs_present(IDirect3DDevice9* dev, HWND window)
 {
     if (!dev || vk_overlay_is_active()) return;
     HookEntry guard;
@@ -150,6 +159,8 @@ void draw_obs_present(IDirect3DDevice9* dev)
         shutdown_imgui();
         g.dev = dev;
     }
+    if (window)
+        g.window = window;
 
     IDirect3DSurface9* surface = nullptr;
     if (FAILED(dev->GetRenderTarget(0, &surface)) || !surface) return;
@@ -203,7 +214,7 @@ void hook_d3d9_uninstall()
 
 } // namespace at
 
-void at_obs_d3d9_present(IDirect3DDevice9* device)
+void at_obs_d3d9_present(IDirect3DDevice9* device, HWND window)
 {
     static volatile LONG logged_draw = 0;
     if (InterlockedCompareExchange(&logged_draw, 1, 0) == 0) {
@@ -213,7 +224,7 @@ void at_obs_d3d9_present(IDirect3DDevice9* device)
                     GetCurrentProcessId(), device);
         at::log_write(line);
     }
-    at::draw_obs_present(device);
+    at::draw_obs_present(device, window);
 }
 
 void at_obs_d3d9_reset(IDirect3DDevice9* device)

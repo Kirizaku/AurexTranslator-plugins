@@ -20,6 +20,11 @@
 #ifndef VK_NO_PROTOTYPES
 #define VK_NO_PROTOTYPES
 #endif
+#ifdef _WIN32
+#include "win_input.h"
+#else
+#include "overlay_input.h"
+#endif
 #include <vulkan/vulkan.h>
 
 #include "imgui.h"
@@ -477,9 +482,18 @@ extern "C" void at_overlay_vk_draw(struct vk_data* data, VkQueue queue, VkPresen
     io.DeltaTime   = frame_delta();
 
     ImGui_ImplVulkan_NewFrame();
+#ifdef _WIN32
+    at::win_input_feed(io, static_cast<HWND>(bi.hwnd), bi.extent.width, bi.extent.height);
+#else
+    at_input_feed(io, bi.native_kind, bi.native_window, bi.native_display,
+                  bi.native_surface, bi.extent.width, bi.extent.height);
+#endif
     ImGui::NewFrame();
     build_ui();
     ImGui::Render();
+#ifndef _WIN32
+    at_input_update_cursor(bi.native_kind);
+#endif
 
     ImDrawData* draw = ImGui::GetDrawData();
     if (!draw) return;

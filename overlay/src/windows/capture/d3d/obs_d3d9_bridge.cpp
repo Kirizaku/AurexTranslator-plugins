@@ -56,7 +56,7 @@ static HRESULT STDMETHODCALLTYPE at_present(IDirect3DDevice9 *device, CONST RECT
     if (!hooked_reset) setup_reset_hooks(device);
     const bool first = present_recurse == 0;
     present_begin(device, backbuffer);
-    if (first) at_obs_d3d9_present(device);
+    if (first) at_obs_d3d9_present(device, window);
     const HRESULT result = RealPresent(device, src, dst, window, dirty);
     present_end(device, backbuffer);
     return result;
@@ -68,7 +68,7 @@ static HRESULT STDMETHODCALLTYPE at_present_ex(IDirect3DDevice9Ex *device, CONST
     if (!hooked_reset) setup_reset_hooks(device);
     const bool first = present_recurse == 0;
     present_begin(device, backbuffer);
-    if (first) at_obs_d3d9_present(device);
+    if (first) at_obs_d3d9_present(device, window);
     const HRESULT result = RealPresentEx(device, src, dst, window, dirty, flags);
     present_end(device, backbuffer);
     return result;
@@ -82,7 +82,7 @@ static HRESULT STDMETHODCALLTYPE at_present_swap(IDirect3DSwapChain9 *swap, CONS
     if (device) {
         if (!hooked_reset) setup_reset_hooks(device);
         present_begin(device, backbuffer);
-        at_obs_d3d9_present(device);
+        at_obs_d3d9_present(device, window);
     }
     const HRESULT result = RealPresentSwap(swap, src, dst, window, dirty, flags);
     if (device) { present_end(device, backbuffer); device->Release(); }

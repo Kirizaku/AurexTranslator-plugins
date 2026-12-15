@@ -42,6 +42,11 @@ struct at_bridge_info {
     const VkImage*   images;
     PFN_vkGetDeviceProcAddr   gdpa;
     PFN_vkGetInstanceProcAddr gipa;
+    int native_kind;
+    uint32_t native_window;
+    void *native_display;
+    void *native_surface;
+    void *hwnd;
 };
 
 bool at_bridge_collect(const struct vk_data *data, VkSwapchainKHR sc, struct at_bridge_info *out);

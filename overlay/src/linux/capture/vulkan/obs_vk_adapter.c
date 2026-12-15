@@ -23,6 +23,7 @@
  * This file supplies the AT protocol bridge and overlay renderer hooks
  */
  
+#include <pthread.h>
 #include "../../../../third_party/obs-vkcapture/vklayer.c"
 extern bool capture_write_frame(int, int, const void *, int);
 extern void capture_frame_delivered(void);
@@ -179,6 +180,56 @@ static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc_addr(VkDevice device,
     return OBS_GetDeviceProcAddr(device, name);
 }
 
+#include "overlay_input.h"
+
+#if HAVE_WAYLAND
+static pthread_mutex_t at_wayland_lock = PTHREAD_MUTEX_INITIALIZER;
+struct at_wayland_surface {
+    VkInstance instance;
+    VkSurfaceKHR handle;
+    struct wl_display *display;
+    struct wl_surface *surface;
+    struct at_wayland_surface *next;
+};
+static struct at_wayland_surface *at_wayland_surfaces;
+
+static VkResult VKAPI_CALL at_vk_create_wayland_surface(
+    VkInstance instance, const VkWaylandSurfaceCreateInfoKHR *info,
+    const VkAllocationCallbacks *allocator, VkSurfaceKHR *surface)
+{
+    VkResult result = OBS_CreateWaylandSurfaceKHR(instance, info, allocator, surface);
+    if (result != VK_SUCCESS)
+        return result;
+    struct at_wayland_surface *entry = malloc(sizeof(*entry));
+    if (entry) {
+        *entry = (struct at_wayland_surface){instance, *surface, info->display, info->surface, NULL};
+        pthread_mutex_lock(&at_wayland_lock);
+        entry->next = at_wayland_surfaces;
+        at_wayland_surfaces = entry;
+        pthread_mutex_unlock(&at_wayland_lock);
+    }
+    return result;
+}
+
+static void VKAPI_CALL at_vk_destroy_surface(
+    VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks *allocator)
+{
+    pthread_mutex_lock(&at_wayland_lock);
+    struct at_wayland_surface **entry = &at_wayland_surfaces;
+    while (*entry) {
+        if ((*entry)->instance == instance && (*entry)->handle == surface) {
+            struct at_wayland_surface *removed = *entry;
+            *entry = removed->next;
+            free(removed);
+            break;
+        }
+        entry = &(*entry)->next;
+    }
+    pthread_mutex_unlock(&at_wayland_lock);
+    OBS_DestroySurfaceKHR(instance, surface, allocator);
+}
+#endif
+
 static PFN_vkVoidFunction VKAPI_CALL at_vk_get_instance_proc_addr(VkInstance instance, const char *name)
 {
     if (!strcmp(name, "vkGetInstanceProcAddr"))
@@ -195,6 +246,12 @@ static PFN_vkVoidFunction VKAPI_CALL at_vk_get_instance_proc_addr(VkInstance ins
         if (!strcmp(name, "vkDestroyDevice"))
             return (PFN_vkVoidFunction)at_vk_destroy_device;
     }
+#if HAVE_WAYLAND
+    if (original && !strcmp(name, "vkCreateWaylandSurfaceKHR"))
+        return (PFN_vkVoidFunction)at_vk_create_wayland_surface;
+    if (original && !strcmp(name, "vkDestroySurfaceKHR"))
+        return (PFN_vkVoidFunction)at_vk_destroy_surface;
+#endif
     return original;
 }
 

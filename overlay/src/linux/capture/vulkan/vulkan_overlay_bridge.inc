@@ -39,6 +39,23 @@ bool at_bridge_collect(const struct vk_data *data, VkSwapchainKHR sc, struct at_
     out->images = swap->swap_images;
     out->gdpa = data->funcs.GetDeviceProcAddr;
     out->gipa = data->inst_data ? data->inst_data->funcs.GetInstanceProcAddr : NULL;
+    out->native_kind = swap->winid && swap->winid <= UINT32_MAX ? AT_NATIVE_XLIB : AT_NATIVE_NONE;
+    out->native_window = out->native_kind == AT_NATIVE_XLIB ? (uint32_t)swap->winid : 0;
+    out->native_display = NULL;
+    out->native_surface = NULL;
+#if HAVE_WAYLAND
+    pthread_mutex_lock(&at_wayland_lock);
+    for (const struct at_wayland_surface *entry = at_wayland_surfaces; entry; entry = entry->next) {
+        if (entry->instance == out->instance && (uintptr_t)entry->surface == swap->winid) {
+            out->native_kind = AT_NATIVE_WAYLAND;
+            out->native_window = 0;
+            out->native_display = entry->display;
+            out->native_surface = entry->surface;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&at_wayland_lock);
+#endif
     return true;
 }
 

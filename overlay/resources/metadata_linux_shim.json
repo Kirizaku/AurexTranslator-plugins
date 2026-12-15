@@ -1,7 +1,7 @@
 {
     "name": "libat-overlay",
     "version": "1.0.0",
-    "minAppVersion": "0.0.9",
+    "minAppVersion": "0.0.10",
     "dependencies": [],
     "description": "In-game overlay launcher: enables the overlay in games started through it",
     "type": "overlay",

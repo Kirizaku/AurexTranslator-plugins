@@ -18,6 +18,9 @@
 ******************************************************************************/
 
 #include "overlay_text.h"
+#include "overlay_icons.h"
+#include "overlay_interact.h"
+#include "overlay_controls.h"
 
 #include "imgui.h"
 
@@ -28,6 +31,14 @@
 #include <cstring>
 #include <mutex>
 #include <string>
+
+#if defined(_WIN32)
+#include "win_common.h"
+#else
+extern "C" {
+#include "utils.h"
+}
+#endif
 
 extern "C" {
 #include "host/overlay_protocol.h"
@@ -366,12 +377,31 @@ extern "C" void at_text_set_style(uint8_t align,
     }
 }
 
+void at_text_get_style(at_style_view *out)
+{
+    StyleState& st = style_state();
+    std::lock_guard<std::mutex> lk(st.mtx);
+    out->align = st.align;
+    out->text_color = st.text_color;
+    out->bg_color = st.bg_color;
+    out->font_size = st.font_size > 0.0f ? st.font_size : pick_font_size();
+    out->font_size_auto = st.font_size_auto;
+    out->corner_radius = st.corner_radius;
+    out->margin_top = st.margin_top;
+    out->margin_bottom = st.margin_bottom;
+    out->margin_left = st.margin_left;
+    out->margin_right = st.margin_right;
+}
+
 extern "C" void at_text_set_font_path(const char* path, uint32_t path_len)
 {
     StyleState& st = style_state();
     std::lock_guard<std::mutex> lk(st.mtx);
     std::string new_path(path ? path : "", path ? path_len : 0);
     if (new_path != st.font_path) {
+#ifndef _WIN32
+        hlog("font: selected path '%s' (%zu bytes)", new_path.c_str(), new_path.size());
+#endif
         st.font_path = new_path;
         st.font_dirty = true;
     }
@@ -403,6 +433,10 @@ void at_text_setup_font()
     const char* path = nullptr;
     if (!user_path.empty() && file_readable(user_path.c_str())) {
         path = user_path.c_str();
+    } else if (!user_path.empty()) {
+#ifndef _WIN32
+        hlog("font: selected file is not readable: '%s'; trying system fallback", user_path.c_str());
+#endif
     }
     if (!path) {
         for (const char* const* c = kFontCandidates; *c; ++c) {
@@ -410,6 +444,9 @@ void at_text_setup_font()
         }
     }
     if (!path) {
+#ifndef _WIN32
+        hlog("font: no usable system TTF found; using ImGui built-in font");
+#endif
         std::fprintf(stderr, "[at-overlay] no usable TTF found — falling back to the built-in "
                              "ASCII-only font. Non-Latin text will not render. "
                              "Set a font file in the overlay style settings.\n");
@@ -475,25 +512,132 @@ bool at_text_font_dirty()
 
 void at_text_font_rebuilt()
 {
+#ifndef _WIN32
+    hlog("font: rebuilding ImGui font atlas");
+#endif
     ImGui::GetIO().Fonts->Clear();
+    at_icons_invalidate();   // the pictures of the buttons were in the atlas that was cleared
     at_text_setup_font();
 }
 
+namespace {
+
+/* While the user edits the panel in the game (the mouse is the overlay's): where the window was
+ * put by the zone last time, and whether it is being moved or resized right now */
+struct EditState {
+    bool   placed = false;               // the window has been placed from the zone at least once
+    float  zone[4] = {0, 0, 0, 0};       // the zone it was placed from
+    float  display[2] = {0, 0};          // and the display size then
+    ImVec2 last_pos{0, 0}, last_size{0, 0};
+    bool   changing = false;             // pos / size changed while the mouse button was down
+};
+
+EditState& edit_state()
+{
+    static EditState e;
+    return e;
+}
+
+float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+/* The window's pos and size back to the zone the style is in terms of: x and y of the bottom
+ * centre, width and height, all as fractions of the display */
+void zone_from_window(const ImVec2& pos, const ImVec2& size, const ImVec2& display, float out[4])
+{
+    out[0] = clampf((pos.x + size.x * 0.5f) / display.x, 0.0f, 1.0f);
+    out[1] = clampf((pos.y + size.y) / display.y, 0.0f, 1.0f);
+    out[2] = clampf(size.x / display.x, 0.05f, 1.0f);
+    out[3] = clampf(size.y / display.y, 0.03f, 1.0f);
+}
+
+void commit_user_zone(const float z[4])
+{
+    {
+        StyleState& st = style_state();
+        std::lock_guard<std::mutex> lk(st.mtx);
+        st.zone_x = z[0]; st.zone_y = z[1]; st.zone_w = z[2]; st.zone_h = z[3];
+    }
+    EditState& e = edit_state();
+    for (int i = 0; i < 4; ++i) {
+        e.zone[i] = z[i];   // the window already is there
+    }
+    at_interact_zone_edited(z[0], z[1], z[2], z[3]);
+}
+
+// Resize targets stay inside the visible part of the panel, even near the screen edge
+void draw_resize_handles(const ImVec2& display)
+{
+    const ImVec2 pos = ImGui::GetWindowPos();
+    const ImVec2 size = ImGui::GetWindowSize();
+    const float radius = 10.0f;
+    if (size.x < radius * 2 || size.y < radius * 2 || display.x < radius * 2 || display.y < radius * 2)
+        return;
+
+    const float left = clampf(pos.x + radius, radius, display.x - radius);
+    const float right = clampf(pos.x + size.x - radius, radius, display.x - radius);
+    const float top = clampf(pos.y + radius, radius, display.y - radius);
+    const float bottom = clampf(pos.y + size.y - radius, radius, display.y - radius);
+    struct Handle { int x, y; };
+    static const Handle handles[] = {{-1,-1}, {0,-1}, {1,-1}, {-1,0}, {1,0}, {-1,1}, {0,1}, {1,1}};
+    for (int i = 0; i < 8; ++i) {
+        const Handle h = handles[i];
+        const ImVec2 center(h.x < 0 ? left : h.x > 0 ? right : (left + right) * 0.5f,
+                            h.y < 0 ? top : h.y > 0 ? bottom : (top + bottom) * 0.5f);
+        ImGui::PushID(i);
+        ImGui::SetCursorScreenPos(ImVec2(center.x - radius, center.y - radius));
+        ImGui::InvisibleButton("##resize-handle", ImVec2(radius * 2, radius * 2));
+        const bool hovered = ImGui::IsItemHovered();
+        const bool active = ImGui::IsItemActive();
+        if (hovered || active)
+            ImGui::SetMouseCursor(h.x == 0 ? ImGuiMouseCursor_ResizeNS : h.y == 0 ? ImGuiMouseCursor_ResizeEW :
+                                  h.x == h.y ? ImGuiMouseCursor_ResizeNWSE : ImGuiMouseCursor_ResizeNESW);
+
+        if (active && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0.0f)) {
+            const ImVec2 delta = ImGui::GetIO().MouseDelta;
+            float l = pos.x, r = pos.x + size.x, t = pos.y, b = pos.y + size.y;
+            if (h.x < 0) l = clampf(l + delta.x, r - display.x, r - display.x * 0.05f);
+            if (h.x > 0) r = clampf(r + delta.x, l + display.x * 0.05f, l + display.x);
+            if (h.y < 0) t = clampf(t + delta.y, b - display.y, b - display.y * 0.03f);
+            if (h.y > 0) b = clampf(b + delta.y, t + display.y * 0.03f, t + display.y);
+            ImGui::SetWindowPos(ImVec2(l, t));
+            ImGui::SetWindowSize(ImVec2(r - l, b - t));
+        }
+        ImGui::PopID();
+    }
+}
+
+} // namespace
+
 void at_text_draw()
 {
+    if (at_ui_translation_hidden())
+        return;
+
+    const bool editing = at_interact_panel_visible() != 0;
+    const bool has_input = at_interact_is_active() != 0;
+    EditState& edit = edit_state();
+    if (!editing)
+        edit.placed = false;
+
     std::string src, text;
     {
         TextState& s = state();
         std::lock_guard<std::mutex> lk(s.mtx);
-        if (!s.visible || s.text.empty()) return;
+        if (!editing && (!s.visible || s.text.empty())) return;
         src  = s.src;
         text = s.text;
+    }
+
+    if (editing && text.empty()) {
+        src.clear();
+        text = "Translated text will appear here";
     }
 
     uint32_t text_color, bg_color;
     float zone_x, zone_y, zone_w, zone_h, font_size, corner_radius;
     float margin_top, margin_bottom, margin_left, margin_right;
     uint8_t align;
+
     bool font_size_auto;
     {
         StyleState& st = style_state();
@@ -508,6 +652,19 @@ void at_text_draw()
         margin_left = st.margin_left; margin_right = st.margin_right;
         align = st.align;
     }
+
+    at_style_view preview{align, text_color, bg_color, font_size, font_size_auto, corner_radius, margin_top, margin_bottom, margin_left, margin_right};
+    at_ui_preview_style(preview);
+    align = preview.align;
+    text_color = preview.text_color;
+    bg_color = preview.bg_color;
+    font_size = preview.font_size;
+    font_size_auto = preview.font_size_auto;
+    corner_radius = preview.corner_radius;
+    margin_top = preview.margin_top;
+    margin_bottom = preview.margin_bottom;
+    margin_left = preview.margin_left;
+    margin_right = preview.margin_right;
 
     ImGuiIO& io = ImGui::GetIO();
     const float sw = io.DisplaySize.x;
@@ -524,32 +681,101 @@ void at_text_draw()
         font_size = fit_font_size(font, src, text, avail_w, avail_h);
     }
 
-    ImGui::SetNextWindowPos(ImVec2(sw * zone_x, sh * zone_y),
-                            ImGuiCond_Always, ImVec2(0.5f, 1.0f));
-    ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
+    // Outside the editing the panel is where the zone says, every frame. While editing it is
+    // placed from the zone when the zone (or the display) changes, and otherwise left to the
+    // user: ImGui moves and resizes the window by itself
+    bool place = true;
+    if (editing) {
+        auto nearly_equal = [](float a, float b) { return std::fabs(a - b) < 0.002f; };
+        const bool same = edit.placed && edit.display[0] == sw && edit.display[1] == sh &&
+                          nearly_equal(edit.zone[0], zone_x) && nearly_equal(edit.zone[1], zone_y) &&
+                          nearly_equal(edit.zone[2], zone_w) && nearly_equal(edit.zone[3], zone_h);
+        place = !same;
+    }
+    if (place) {
+        ImGui::SetNextWindowPos(ImVec2(sw * zone_x, sh * zone_y),
+                                ImGuiCond_Always, ImVec2(0.5f, 1.0f));
+        ImGui::SetNextWindowSize(ImVec2(win_w, win_h), ImGuiCond_Always);
+        if (editing) {
+            edit.placed = true;
+            edit.display[0] = sw; edit.display[1] = sh;
+            edit.zone[0] = zone_x; edit.zone[1] = zone_y; edit.zone[2] = zone_w; edit.zone[3] = zone_h;
+            edit.last_pos = ImVec2(sw * zone_x - win_w * 0.5f, sh * zone_y - win_h);
+            edit.last_size = ImVec2(win_w, win_h);
+        }
+    }
+    if (editing)
+        ImGui::SetNextWindowSizeConstraints(ImVec2(sw * 0.05f, sh * 0.03f), ImVec2(sw, sh));
+
     ImGui::PushFont(font, font_size);
     ImFont* activeFont = ImGui::GetFont();
 
     ImGui::PushStyleColor(ImGuiCol_WindowBg, color_from_u32(bg_color));
     ImGui::PushStyleColor(ImGuiCol_Text, color_from_u32(text_color));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, editing ? 2.0f : 0.0f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, corner_radius);
+    if (editing) {
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.30f, 0.65f, 1.0f, 1.0f));
+        const ImVec4 transparent(0, 0, 0, 0);
+        ImGui::PushStyleColor(ImGuiCol_ResizeGrip, transparent);
+        ImGui::PushStyleColor(ImGuiCol_ResizeGripHovered, transparent);
+        ImGui::PushStyleColor(ImGuiCol_ResizeGripActive, transparent);
+    }
     ImGui::Begin("##at-text", nullptr,
-                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                 ImGuiWindowFlags_NoInputs |
+                 ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoSavedSettings |
                  ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                 ImGuiWindowFlags_NoScrollbar);
+                 ImGuiWindowFlags_NoScrollbar |
+                 (editing ? (has_input ? 0 : ImGuiWindowFlags_NoInputs) : (ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoInputs)));
+
     ImGui::SetCursorPos(ImVec2(margin_left, margin_top));
     if (!src.empty()) {
         draw_aligned_paragraph(activeFont, font_size, src.c_str(), src.c_str() + src.size(), margin_left, avail_w, align);
         ImGui::Spacing();
     }
+
     draw_aligned_paragraph(activeFont, font_size, text.c_str(), text.c_str() + text.size(), margin_left, avail_w, align);
+
+    if (editing && has_input)
+        draw_resize_handles(ImVec2(sw, sh));
+
+    const ImVec2 win_pos = ImGui::GetWindowPos();
+    const ImVec2 win_size = ImGui::GetWindowSize();
 
     ImGui::End();
     ImGui::PopStyleVar(3);
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor(editing ? 6 : 2);
     ImGui::PopFont();
+
+    if (!editing)
+        return;
+
+    // Moving and resizing: the user is at it while the button is down, and what it ended in is
+    // taken when the button goes up (the app is told once, not on every pixel)
+    if (win_pos.x != edit.last_pos.x || win_pos.y != edit.last_pos.y ||
+        win_size.x != edit.last_size.x || win_size.y != edit.last_size.y) {
+        if (ImGui::IsMouseDown(0))
+            edit.changing = true;
+
+        edit.last_pos = win_pos;
+        edit.last_size = win_size;
+    }
+    if (edit.changing && !ImGui::IsMouseDown(0)) {
+        edit.changing = false;
+        float z[4];
+        zone_from_window(win_pos, win_size, ImVec2(sw, sh), z);
+        commit_user_zone(z);
+    }
+}
+
+void at_text_edit_finish()
+{
+    EditState& edit = edit_state();
+    if (!edit.changing)
+        return;
+
+    float z[4];
+    zone_from_window(edit.last_pos, edit.last_size, ImGui::GetIO().DisplaySize, z);
+    commit_user_zone(z);
+    edit.changing = false;
 }

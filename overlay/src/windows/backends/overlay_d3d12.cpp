@@ -20,6 +20,7 @@
 
 /* D3D12 swapchain overlay renderer and capture integration */
 
+#include "win_input.h"
 #include <d3d12.h>
 #include <d3d11.h>
 #include <d3d11on12.h>
@@ -459,6 +460,7 @@ void draw_overlay(IDXGISwapChain* swap)
     io.DeltaTime   = frame_delta();
 
     ImGui_ImplDX12_NewFrame();
+    at::win_input_feed(io, g_ov.window, unsigned(io.DisplaySize.x), unsigned(io.DisplaySize.y));
     ImGui::NewFrame();
     build_ui();
     ImGui::Render();

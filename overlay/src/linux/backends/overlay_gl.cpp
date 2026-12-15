@@ -17,6 +17,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
+#include "overlay_input.h"
 #include "imgui.h"
 #include "backends/imgui_impl_opengl3.h"
 
@@ -31,6 +32,7 @@ extern "C" {
 #include "overlay_ui.h"
 
 #define AT_GL_FRAMEBUFFER              0x8D40
+#define AT_GL_FRAMEBUFFER_SRGB         0x8DB9
 #define AT_GL_DRAW_FRAMEBUFFER         0x8CA9
 #define AT_GL_READ_FRAMEBUFFER         0x8CA8
 #define AT_GL_DRAW_FRAMEBUFFER_BINDING 0x8CA6
@@ -101,6 +103,8 @@ bool ensure_imgui(void* ctx)
         g.imgui = nullptr;
         return false;
     }
+    // Match the clip origin of the game's current OpenGL context
+    ImGui_ImplOpenGL3_SetClipOrigin(0);
     g.imgui_ok = true;
     return true;
 }
@@ -128,9 +132,14 @@ extern "C" void at_overlay_gl_draw(int width, int height, const struct at_gl_fb_
     g.height = height;
 
     ImGui_ImplOpenGL3_NewFrame();
+    const uint32_t window = fb ? fb->x11_window : 0;
+    const bool wayland = fb && fb->wl_display;
+    const int native = wayland ? AT_NATIVE_WAYLAND : window ? AT_NATIVE_XLIB : AT_NATIVE_NONE;
+    at_input_feed(io, native, window, wayland ? fb->wl_display : nullptr, wayland ? fb->wl_surface : nullptr, width, height);
     ImGui::NewFrame();
     build_ui(width, height);
     ImGui::Render();
+    at_input_update_cursor(native);
 
     ImDrawData* draw = ImGui::GetDrawData();
     if (!draw || draw->CmdListsCount == 0) return;
@@ -163,7 +172,16 @@ extern "C" void at_overlay_gl_draw(int width, int height, const struct at_gl_fb_
         fb->BindFramebuffer(AT_GL_FRAMEBUFFER, 0);
     }
 
+    // The overlay palette is already in display color space
+    const bool framebuffer_srgb = fb && fb->IsEnabled && fb->Disable && fb->Enable &&
+        fb->IsEnabled(AT_GL_FRAMEBUFFER_SRGB);
+    if (framebuffer_srgb)
+        fb->Disable(AT_GL_FRAMEBUFFER_SRGB);
+
     ImGui_ImplOpenGL3_RenderDrawData(draw);
+
+    if (framebuffer_srgb)
+        fb->Enable(AT_GL_FRAMEBUFFER_SRGB);
 
     if (retarget) {
         fb->BindFramebuffer(AT_GL_DRAW_FRAMEBUFFER, (unsigned)last_draw_fbo);

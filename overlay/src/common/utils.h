@@ -97,7 +97,7 @@ static inline FILE *hlog_file(void)
                 else if (home)
                     snprintf(path, sizeof(path), "%s/.config/AurexTranslator/plugins/at-overlay-debug.log", home);
             }
-            if (path[0]) f = fopen(path, "a");
+            if (path[0]) f = fopen(path, "ae");
         }
     }
     return f;

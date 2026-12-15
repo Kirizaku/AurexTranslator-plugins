@@ -82,7 +82,7 @@ function(at_overlay_add_linux BITNESS)
         ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp
     )
-    target_include_directories(at_overlay_imgui_vk_${BITNESS} PUBLIC ${IMGUI_DIR} ${Vulkan_INCLUDE_DIRS})
+    target_include_directories(at_overlay_imgui_vk_${BITNESS} PUBLIC ${IMGUI_DIR} ${IMFILEBROWSER_DIR} ${Vulkan_INCLUDE_DIRS})
     target_compile_definitions(at_overlay_imgui_vk_${BITNESS} PUBLIC
         IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
         VK_NO_PROTOTYPES=1
@@ -95,7 +95,7 @@ function(at_overlay_add_linux BITNESS)
         ${IMGUI_DIR}/imgui_widgets.cpp
         ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
     )
-    target_include_directories(at_overlay_imgui_gl_${BITNESS} PUBLIC ${IMGUI_DIR})
+    target_include_directories(at_overlay_imgui_gl_${BITNESS} PUBLIC ${IMGUI_DIR} ${IMFILEBROWSER_DIR})
     set_target_properties(at_overlay_imgui_vk_${BITNESS} at_overlay_imgui_gl_${BITNESS} PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
 
@@ -107,6 +107,14 @@ function(at_overlay_add_linux BITNESS)
         ${AT_OVERLAY_COMMON}/overlay_vk.cpp
         ${AT_OVERLAY_COMMON}/overlay_text.cpp
         ${AT_OVERLAY_COMMON}/overlay_ui.cpp
+        ${AT_OVERLAY_COMMON}/overlay_interact.cpp
+        ${AT_OVERLAY_COMMON}/overlay_controls.cpp
+        ${AT_OVERLAY_COMMON}/overlay_localization.cpp
+        ${AT_OVERLAY_COMMON}/overlay_icons.cpp
+        ${AT_OVERLAY_COMMON}/overlay_zones.cpp
+        ${AT_OVERLAY_LINUX}/overlay_input_feed.cpp
+        ${AT_OVERLAY_LINUX}/overlay_input_x11.c
+        ${AT_OVERLAY_LINUX}/overlay_input_wayland.c
         ${NOTE_VULKAN}
     )
     target_include_directories(at_overlay_vklayer_linux_${BITNESS} PRIVATE
@@ -132,6 +140,14 @@ function(at_overlay_add_linux BITNESS)
         ${AT_OVERLAY_LINUX_INJECT}/elfhacks.c
         ${AT_OVERLAY_COMMON}/overlay_text.cpp
         ${AT_OVERLAY_COMMON}/overlay_ui.cpp
+        ${AT_OVERLAY_COMMON}/overlay_interact.cpp
+        ${AT_OVERLAY_COMMON}/overlay_controls.cpp
+        ${AT_OVERLAY_COMMON}/overlay_localization.cpp
+        ${AT_OVERLAY_COMMON}/overlay_icons.cpp
+        ${AT_OVERLAY_COMMON}/overlay_zones.cpp
+        ${AT_OVERLAY_LINUX}/overlay_input_feed.cpp
+        ${AT_OVERLAY_LINUX}/overlay_input_x11.c
+        ${AT_OVERLAY_LINUX}/overlay_input_wayland.c
         ${NOTE_OPENGL}
     )
     target_include_directories(at_overlay_opengl_linux_${BITNESS} PRIVATE
@@ -160,6 +176,7 @@ function(at_overlay_add_linux BITNESS)
     set_target_properties(at_overlay_shim_linux_${BITNESS} PROPERTIES
         LIBRARY_OUTPUT_DIRECTORY ${PLUGINS_OUTPUT_DIR}
         OUTPUT_NAME "at-overlay-shim_${AT_OVERLAY_ARCH}"
+        LINK_DEPENDS "${AT_OVERLAY_LINUX_INJECT}/shim.version"
         PREFIX "lib"
         LINK_FLAGS "-Wl,--version-script=\"${AT_OVERLAY_LINUX_INJECT}/shim.version\" -Wl,--enable-new-dtags -Wl,-rpath,\\$ORIGIN"
     )

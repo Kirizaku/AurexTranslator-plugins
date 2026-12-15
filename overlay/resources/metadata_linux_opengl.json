@@ -1,7 +1,7 @@
 {
     "name": "libat-overlay-opengl",
     "version": "1.0.0",
-    "minAppVersion": "0.0.9",
+    "minAppVersion": "0.0.10",
     "dependencies": ["libat-overlay"],
     "description": "In-game overlay for OpenGL games: shows translated text and captures the image for OCR",
     "type": "overlay",

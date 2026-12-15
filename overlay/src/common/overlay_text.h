@@ -44,6 +44,19 @@ void at_text_set_font_path(const char *path, uint32_t path_len);
 #ifdef __cplusplus
 void at_text_setup_font();
 void at_text_draw();
+void at_text_edit_finish();
+
+/* The look of the panel as the app last set it (what the settings in the game start from) */
+struct at_style_view {
+    uint8_t  align;            /* 0 = left, 1 = center, 2 = right */
+    uint32_t text_color;       /* 0xRRGGBBAA */
+    uint32_t bg_color;         /* 0xRRGGBBAA */
+    float    font_size;        /* pt; what is drawn with when not automatic */
+    bool     font_size_auto;
+    float    corner_radius;    /* px */
+    float    margin_top, margin_bottom, margin_left, margin_right;   /* px */
+};
+void at_text_get_style(at_style_view *out);
 bool at_text_font_dirty();
 void at_text_font_rebuilt();
 bool at_session_is_active();

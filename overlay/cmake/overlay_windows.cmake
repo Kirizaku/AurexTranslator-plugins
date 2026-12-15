@@ -41,7 +41,7 @@ add_library(at_overlay_imgui_dx STATIC
     ${IMGUI_DIR}/backends/imgui_impl_dx12.cpp
     ${AT_OVERLAY_WIN}/capture/gl/imgui_gl_backend.cpp
 )
-target_include_directories(at_overlay_imgui_dx PUBLIC ${IMGUI_DIR})
+target_include_directories(at_overlay_imgui_dx PUBLIC ${IMGUI_DIR} ${IMFILEBROWSER_DIR})
 
 if(AT_OVERLAY_BUILD_VULKAN)
     find_package(Vulkan)
@@ -54,7 +54,7 @@ if(AT_OVERLAY_BUILD_VULKAN)
             ${IMGUI_DIR}/imgui_widgets.cpp
             ${IMGUI_DIR}/backends/imgui_impl_vulkan.cpp
         )
-        target_include_directories(at_overlay_imgui_vk PUBLIC ${IMGUI_DIR} ${Vulkan_INCLUDE_DIRS})
+        target_include_directories(at_overlay_imgui_vk PUBLIC ${IMGUI_DIR} ${IMFILEBROWSER_DIR} ${Vulkan_INCLUDE_DIRS})
         target_compile_definitions(at_overlay_imgui_vk PUBLIC
             IMGUI_IMPL_VULKAN_NO_PROTOTYPES=1
             VK_NO_PROTOTYPES=1
@@ -84,6 +84,12 @@ add_library(libat-overlay SHARED
     ${AT_OVERLAY_WIN}/capture/win_capture.cpp
     ${AT_OVERLAY_COMMON}/overlay_text.cpp
     ${AT_OVERLAY_COMMON}/overlay_ui.cpp
+    ${AT_OVERLAY_WIN}/win_input.cpp
+    ${AT_OVERLAY_COMMON}/overlay_interact.cpp
+    ${AT_OVERLAY_COMMON}/overlay_controls.cpp
+    ${AT_OVERLAY_COMMON}/overlay_localization.cpp
+    ${AT_OVERLAY_COMMON}/overlay_icons.cpp
+    ${AT_OVERLAY_COMMON}/overlay_zones.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/windows.rc
 )
 target_include_directories(libat-overlay PRIVATE

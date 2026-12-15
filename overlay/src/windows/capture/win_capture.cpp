@@ -30,6 +30,11 @@ see that file's header for why.
 #include "win_capture.h"
 #include "win_common.h"
 #include "overlay_text.h"
+#include "overlay_interact.h"
+#include "overlay_controls.h"
+#include "overlay_icons.h"
+#include "overlay_zones.h"
+#include "win_input.h"
 
 #include <dxgiformat.h>
 #include <cstring>
@@ -81,6 +86,9 @@ bool try_connect()
     cd.type = CAPTURE_CLIENT_DATA_TYPE;
     strncpy_s(cd.exe, sizeof(cd.exe), process_name(), _TRUNCATE);
     cd.pid = GetCurrentProcessId();
+    cd.proto = AT_OVERLAY_PROTO_VERSION;
+    if (win_input_install())
+        cd.caps = AT_OVERLAY_CAP_INTERACT | AT_OVERLAY_CAP_UI;
 
     DWORD written = 0;
     if (!WriteFile(g.pipe, &cd, CAPTURE_CLIENT_DATA_SIZE, &written, nullptr) ||
@@ -106,6 +114,8 @@ void disconnect()
     g.force_cpu_capture = false;
     at_text_clear();
     at_session_set_active(0);
+    at_interact_set_wanted(0);
+    at_ui_clear();
 }
 
 bool handle_message(const uint8_t* buf, size_t len)
@@ -135,6 +145,129 @@ bool handle_message(const uint8_t* buf, size_t len)
 
         const char* src = (const char*)(buf + CAPTURE_TEXT_DATA_HEADER_SIZE);
         at_text_set(td.visible, src, td.src_len, src + td.src_len, td.text_len);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_SETTINGS_ACK_TYPE) {
+        capture_settings_ack ack{};
+        if (len != sizeof(ack))
+            return false;
+        memcpy(&ack, buf, sizeof(ack));
+        at_ui_acknowledge_settings(ack.request_id);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_INTERACT_DATA_TYPE) {
+        if (len < CAPTURE_INTERACT_DATA_SIZE) {
+            hlog("short interact message (%zu bytes)", len);
+            return false;
+        }
+        capture_interact_data interact = {};
+        memcpy(&interact, buf, CAPTURE_INTERACT_DATA_SIZE);
+        at_interact_set_wanted(interact.on);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_UI_DATA_TYPE) {
+        if (len < CAPTURE_UI_DATA_SIZE) {
+            hlog("short ui message (%zu bytes)", len);
+            return false;
+        }
+        capture_ui_data ui = {};
+        memcpy(&ui, buf, CAPTURE_UI_DATA_SIZE);
+        win_input_set_edit_shortcut(ui.edit_keycode, ui.edit_modifiers);
+        at_ui_set_state(ui.flags, ui.speed_ms, ui.show_flags, ui.font_index, ui.history_limit,
+                        ui.menu_scale_auto, ui.menu_scale_percent, ui.locale);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_PLUGIN_DATA_TYPE) {
+        if (len < CAPTURE_PLUGIN_DATA_HEADER_SIZE) {
+            hlog("short plugin settings message (%zu bytes)", len);
+            return false;
+        }
+        capture_plugin_data pd = {};
+        memcpy(&pd, buf, CAPTURE_PLUGIN_DATA_HEADER_SIZE);
+        if (pd.text_len > CAPTURE_PLUGIN_TEXT_MAX || len < CAPTURE_PLUGIN_DATA_HEADER_SIZE + (size_t)pd.text_len) {
+            hlog("malformed plugin settings message (text=%u len=%zu)", pd.text_len, len);
+            return false;
+        }
+        at_ui_plugin(pd.kind, (const char*)(buf + CAPTURE_PLUGIN_DATA_HEADER_SIZE), pd.text_len);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_ICONS_DATA_TYPE) {
+        if (len < CAPTURE_ICONS_DATA_HEADER_SIZE) {
+            hlog("short pictures message (%zu bytes)", len);
+            return false;
+        }
+        capture_icons_data ic = {};
+        memcpy(&ic, buf, CAPTURE_ICONS_DATA_HEADER_SIZE);
+        if (ic.data_len > CAPTURE_ICONS_DATA_MAX || len < CAPTURE_ICONS_DATA_HEADER_SIZE + (size_t)ic.data_len) {
+            hlog("malformed pictures message (data=%u len=%zu)", ic.data_len, len);
+            return false;
+        }
+        at_icons_set(ic.count, ic.size, buf + CAPTURE_ICONS_DATA_HEADER_SIZE, ic.data_len);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_OCR_DATA_TYPE) {
+        if (len < CAPTURE_OCR_DATA_SIZE) {
+            hlog("short ocr zones message (%zu bytes)", len);
+            return false;
+        }
+        capture_ocr_data ocr = {};
+        memcpy(&ocr, buf, CAPTURE_OCR_DATA_SIZE);
+        float zone[4], ignore[4];
+        memcpy(zone, ocr.zone, sizeof(zone));
+        memcpy(ignore, ocr.ignore, sizeof(ignore));
+        at_zones_set(ocr.flags, zone, ignore);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_HOOKS_DATA_TYPE) {
+        if (len < CAPTURE_HOOKS_DATA_HEADER_SIZE) {
+            hlog("short hook list message (%zu bytes)", len);
+            return false;
+        }
+        capture_hooks_data hk = {};
+        memcpy(&hk, buf, CAPTURE_HOOKS_DATA_HEADER_SIZE);
+        if (hk.text_len > CAPTURE_HOOKS_TEXT_MAX || len < CAPTURE_HOOKS_DATA_HEADER_SIZE + (size_t)hk.text_len) {
+            hlog("malformed hook list message (text=%u len=%zu)", hk.text_len, len);
+            return false;
+        }
+        at_ui_set_hooks(hk.mode, hk.burst_ms, hk.order_version,
+                        (const char*)(buf + CAPTURE_HOOKS_DATA_HEADER_SIZE), hk.text_len);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_FONTS_DATA_TYPE) {
+        if (len < CAPTURE_FONTS_DATA_HEADER_SIZE) {
+            hlog("short font list message (%zu bytes)", len);
+            return false;
+        }
+        capture_fonts_data fd = {};
+        memcpy(&fd, buf, CAPTURE_FONTS_DATA_HEADER_SIZE);
+        if (fd.text_len > CAPTURE_FONTS_TEXT_MAX || len < CAPTURE_FONTS_DATA_HEADER_SIZE + (size_t)fd.text_len) {
+            hlog("malformed font list message (text=%u len=%zu)", fd.text_len, len);
+            return false;
+        }
+        at_ui_set_fonts((const char*)(buf + CAPTURE_FONTS_DATA_HEADER_SIZE), fd.text_len);
+        return true;
+    }
+
+    if (buf[0] == CAPTURE_HISTORY_DATA_TYPE) {
+        if (len < CAPTURE_HISTORY_DATA_HEADER_SIZE) {
+            hlog("short history message (%zu bytes)", len);
+            return false;
+        }
+        capture_history_data hd = {};
+        memcpy(&hd, buf, CAPTURE_HISTORY_DATA_HEADER_SIZE);
+        if (hd.text_len > CAPTURE_HISTORY_TEXT_MAX || len < CAPTURE_HISTORY_DATA_HEADER_SIZE + (size_t)hd.text_len) {
+            hlog("malformed history message (text=%u len=%zu)", hd.text_len, len);
+            return false;
+        }
+        at_ui_set_history((const char*)(buf + CAPTURE_HISTORY_DATA_HEADER_SIZE), hd.text_len);
         return true;
     }
 
@@ -234,8 +367,9 @@ void capture_update()
         }
         if (next_msg == 0) break; /* no complete message waiting */
 
-        const DWORD cap = CAPTURE_TEXT_DATA_HEADER_SIZE +
-                          CAPTURE_TEXT_SRC_MAX + CAPTURE_TEXT_TEXT_MAX;
+        constexpr DWORD text_cap = CAPTURE_TEXT_DATA_HEADER_SIZE + CAPTURE_TEXT_SRC_MAX + CAPTURE_TEXT_TEXT_MAX;
+        constexpr DWORD icon_cap = CAPTURE_ICONS_DATA_HEADER_SIZE + CAPTURE_ICONS_DATA_MAX;
+        constexpr DWORD cap = text_cap > icon_cap ? text_cap : icon_cap;
         if (next_msg > cap) {
             hlog("oversized message (%lu bytes), dropping peer", next_msg);
             disconnect();
@@ -446,4 +580,39 @@ void capture_disable_cpu_fallback()
     g.cpu_fallback_supported = false;
 }
 
+bool send_text(uint8_t kind, const char* text, uint32_t len)
+{
+    if (g.pipe == INVALID_HANDLE_VALUE || len > CAPTURE_TEXT_EVENT_MAX) return false;
+
+    std::vector<uint8_t> message(CAPTURE_TEXT_EVENT_HEADER_SIZE + len);
+    capture_text_event header = {};
+    header.type = CAPTURE_TEXT_EVENT_TYPE;
+    header.kind = kind;
+    header.text_len = len;
+    memcpy(message.data(), &header, CAPTURE_TEXT_EVENT_HEADER_SIZE);
+    memcpy(message.data() + CAPTURE_TEXT_EVENT_HEADER_SIZE, text, len);
+
+    DWORD written = 0;
+    return WriteFile(g.pipe, message.data(), (DWORD)message.size(), &written, nullptr) &&
+           written == message.size();
+}
+
+bool send_event(const capture_event_data* ev)
+{
+    if (g.pipe == INVALID_HANDLE_VALUE) return false;
+    DWORD written = 0;
+    return WriteFile(g.pipe, ev, CAPTURE_EVENT_DATA_SIZE, &written, nullptr) &&
+           written == CAPTURE_EVENT_DATA_SIZE;
+}
+
 } // namespace at
+
+extern "C" bool capture_send_event(const struct capture_event_data* ev)
+{
+    return at::send_event(ev);
+}
+
+extern "C" bool capture_send_text(uint8_t kind, const char* text, uint32_t len)
+{
+    return at::send_text(kind, text, len);
+}

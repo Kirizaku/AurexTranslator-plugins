@@ -306,6 +306,7 @@ bool at_bridge_collect(const struct vk_data *data_const, VkSwapchainKHR sc, stru
     out->graphics_queue = graphics_queue;
     out->graphics_family = graphics_family;
     out->swapchain = sc;
+    out->hwnd = swap->hwnd;
     out->extent = swap->image_extent;
     out->format = swap->format;
     out->image_count = swap->image_count;

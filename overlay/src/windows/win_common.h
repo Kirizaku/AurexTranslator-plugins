@@ -56,6 +56,9 @@ inline bool log_enabled()
 
 inline void log_write(const char* line)
 {
+    if (!log_enabled())
+        return;
+
     OutputDebugStringA(line);
 
     static FILE* f = nullptr;

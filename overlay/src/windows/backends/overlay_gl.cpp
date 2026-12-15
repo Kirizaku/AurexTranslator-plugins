@@ -18,6 +18,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
+#include "win_input.h"
 #include <windows.h>
 
 #define COBJMACROS
@@ -149,6 +150,7 @@ static void draw_overlay(HDC hdc)
 	glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
 	glViewport(0, 0, width, height);
 	ImGui_ImplOpenGL3_NewFrame();
+	at::win_input_feed(io, hwnd, width, height);
 	ImGui::NewFrame();
 	at_overlay_draw_ui("OpenGL", width, height, at_obs_gl_uses_gpu() ? "GPU" : (capture_ready() ? "CPU" : "Waiting"));
 	ImGui::Render();

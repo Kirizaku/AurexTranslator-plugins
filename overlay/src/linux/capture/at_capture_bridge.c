@@ -48,6 +48,11 @@ AT protocol adaptations:
 #include "utils.h"
 #include "overlay_text.h"
 #include "overlay_ui.h"
+#include "overlay_interact.h"
+#include "overlay_controls.h"
+#include "overlay_icons.h"
+#include "overlay_input.h"
+#include "overlay_zones.h"
 
 #include <stdio.h>
 #include <stddef.h>
@@ -149,6 +154,8 @@ static bool capture_try_connect(void)
     cd.type = CAPTURE_CLIENT_DATA_TYPE;
     get_exe(cd.exe, sizeof(cd.exe));
     cd.pid = (uint32_t)getpid();
+    cd.proto = AT_OVERLAY_PROTO_VERSION;
+    cd.caps = AT_OVERLAY_CAP_INTERACT | AT_OVERLAY_CAP_UI;
 
     struct msghdr msg = {0};
     struct iovec io = {
@@ -174,7 +181,12 @@ void capture_init(void)
 }
 
 #define CAPTURE_RX_BUF (CAPTURE_TEXT_DATA_HEADER_SIZE + \
-                        CAPTURE_TEXT_SRC_MAX + CAPTURE_TEXT_TEXT_MAX)
+                        CAPTURE_TEXT_SRC_MAX + CAPTURE_TEXT_TEXT_MAX + \
+                        CAPTURE_HISTORY_DATA_HEADER_SIZE + CAPTURE_HISTORY_TEXT_MAX + \
+                        CAPTURE_FONTS_DATA_HEADER_SIZE + CAPTURE_FONTS_TEXT_MAX + \
+                        CAPTURE_HOOKS_DATA_HEADER_SIZE + CAPTURE_HOOKS_TEXT_MAX + \
+                        CAPTURE_ICONS_DATA_HEADER_SIZE + CAPTURE_ICONS_DATA_MAX + \
+                        CAPTURE_PLUGIN_DATA_HEADER_SIZE + CAPTURE_PLUGIN_TEXT_MAX)
 
 static uint8_t rx_buf[CAPTURE_RX_BUF];
 static size_t rx_len;
@@ -277,10 +289,169 @@ static bool consume_rx(void)
             continue;
         }
 
+        if (type == CAPTURE_SETTINGS_ACK_TYPE) {
+            struct capture_settings_ack ack;
+            if (rx_len - off < sizeof(ack))
+                break;
+            memcpy(&ack, rx_buf + off, sizeof(ack));
+            at_ui_acknowledge_settings(ack.request_id);
+            off += sizeof(ack);
+            continue;
+        }
+
+        if (type == CAPTURE_INTERACT_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_INTERACT_DATA_SIZE)
+                break;
+
+            struct capture_interact_data interact;
+            memcpy(&interact, rx_buf + off, sizeof(interact));
+            at_interact_set_wanted(interact.on == 1);
+            off += sizeof(interact);
+            continue;
+        }
+
         if (type == CAPTURE_GPU_FALLBACK_DATA_TYPE) {
             data.gpu_fallback_requested = true;
             hlog("AT could not import the DMA-BUF; switching capture to CPU readback");
             off += 1;
+            continue;
+        }
+
+        if (type == CAPTURE_UI_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_UI_DATA_SIZE) {
+                break;
+            }
+            struct capture_ui_data ui;
+            memcpy(&ui, rx_buf + off, CAPTURE_UI_DATA_SIZE);
+            at_ui_set_state(ui.flags, ui.speed_ms, ui.show_flags, ui.font_index, ui.history_limit,
+                            ui.menu_scale_auto, ui.menu_scale_percent, ui.locale);
+            at_input_set_edit_shortcut(ui.edit_keycode, ui.edit_modifiers);
+            off += CAPTURE_UI_DATA_SIZE;
+            continue;
+        }
+
+        if (type == CAPTURE_PLUGIN_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_PLUGIN_DATA_HEADER_SIZE) {
+                break;
+            }
+            struct capture_plugin_data pd;
+            memcpy(&pd, rx_buf + off, CAPTURE_PLUGIN_DATA_HEADER_SIZE);
+
+            if (pd.text_len > CAPTURE_PLUGIN_TEXT_MAX) {
+                hlog("Plugin settings too large (%u), dropping peer", pd.text_len);
+                return false;
+            }
+
+            const size_t total = CAPTURE_PLUGIN_DATA_HEADER_SIZE + pd.text_len;
+            if (rx_len - off < total) {
+                break;
+            }
+
+            at_ui_plugin(pd.kind, (const char *)(rx_buf + off + CAPTURE_PLUGIN_DATA_HEADER_SIZE), pd.text_len);
+            off += total;
+            continue;
+        }
+
+        if (type == CAPTURE_ICONS_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_ICONS_DATA_HEADER_SIZE) {
+                break;
+            }
+            struct capture_icons_data ic;
+            memcpy(&ic, rx_buf + off, CAPTURE_ICONS_DATA_HEADER_SIZE);
+
+            if (ic.data_len > CAPTURE_ICONS_DATA_MAX) {
+                hlog("Pictures too large (%u), dropping peer", ic.data_len);
+                return false;
+            }
+
+            const size_t total = CAPTURE_ICONS_DATA_HEADER_SIZE + ic.data_len;
+            if (rx_len - off < total) {
+                break;
+            }
+
+            at_icons_set(ic.count, ic.size, rx_buf + off + CAPTURE_ICONS_DATA_HEADER_SIZE, ic.data_len);
+            off += total;
+            continue;
+        }
+
+        if (type == CAPTURE_OCR_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_OCR_DATA_SIZE) {
+                break;
+            }
+            struct capture_ocr_data ocr;
+            memcpy(&ocr, rx_buf + off, CAPTURE_OCR_DATA_SIZE);
+            float zone[4], ignore[4];
+            memcpy(zone, ocr.zone, sizeof(zone));
+            memcpy(ignore, ocr.ignore, sizeof(ignore));
+            at_zones_set(ocr.flags, zone, ignore);
+            off += CAPTURE_OCR_DATA_SIZE;
+            continue;
+        }
+
+        if (type == CAPTURE_HOOKS_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_HOOKS_DATA_HEADER_SIZE) {
+                break;
+            }
+            struct capture_hooks_data hk;
+            memcpy(&hk, rx_buf + off, CAPTURE_HOOKS_DATA_HEADER_SIZE);
+
+            if (hk.text_len > CAPTURE_HOOKS_TEXT_MAX) {
+                hlog("Hook list too large (%u), dropping peer", hk.text_len);
+                return false;
+            }
+
+            const size_t total = CAPTURE_HOOKS_DATA_HEADER_SIZE + hk.text_len;
+            if (rx_len - off < total) {
+                break;
+            }
+
+            at_ui_set_hooks(hk.mode, hk.burst_ms, hk.order_version,
+                            (const char *)(rx_buf + off + CAPTURE_HOOKS_DATA_HEADER_SIZE), hk.text_len);
+            off += total;
+            continue;
+        }
+
+        if (type == CAPTURE_FONTS_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_FONTS_DATA_HEADER_SIZE) {
+                break;
+            }
+            struct capture_fonts_data fd;
+            memcpy(&fd, rx_buf + off, CAPTURE_FONTS_DATA_HEADER_SIZE);
+
+            if (fd.text_len > CAPTURE_FONTS_TEXT_MAX) {
+                hlog("Font list too large (%u), dropping peer", fd.text_len);
+                return false;
+            }
+
+            const size_t total = CAPTURE_FONTS_DATA_HEADER_SIZE + fd.text_len;
+            if (rx_len - off < total) {
+                break;
+            }
+
+            at_ui_set_fonts((const char *)(rx_buf + off + CAPTURE_FONTS_DATA_HEADER_SIZE), fd.text_len);
+            off += total;
+            continue;
+        }
+
+        if (type == CAPTURE_HISTORY_DATA_TYPE) {
+            if (rx_len - off < CAPTURE_HISTORY_DATA_HEADER_SIZE) {
+                break;
+            }
+            struct capture_history_data hd;
+            memcpy(&hd, rx_buf + off, CAPTURE_HISTORY_DATA_HEADER_SIZE);
+
+            if (hd.text_len > CAPTURE_HISTORY_TEXT_MAX) {
+                hlog("History too large (%u), dropping peer", hd.text_len);
+                return false;
+            }
+
+            const size_t total = CAPTURE_HISTORY_DATA_HEADER_SIZE + hd.text_len;
+            if (rx_len - off < total) {
+                break;
+            }
+
+            at_ui_set_history((const char *)(rx_buf + off + CAPTURE_HISTORY_DATA_HEADER_SIZE), hd.text_len);
+            off += total;
             continue;
         }
 
@@ -299,16 +470,21 @@ static bool consume_rx(void)
 
 void capture_update_socket(void)
 {
-    static int64_t last_check = 0;
+    static int64_t last_connect_attempt;
+    static int64_t last_read;
     const int64_t now = os_time_get_nano();
-    if (now - last_check < 1000000000) {
-        return;
+    if (data.connfd < 0) {
+        if (now - last_connect_attempt < 1000000000LL)
+            return;
+        last_connect_attempt = now;
+        if (!capture_try_connect())
+            return;
     }
-    last_check = now;
 
-    if (data.connfd < 0 && !capture_try_connect()) {
+    /* Read updates promptly on a live connection without polling at uncapped FPS */
+    if (now - last_read < 8000000LL)
         return;
-    }
+    last_read = now;
 
     bool closed = false;
 
@@ -355,6 +531,8 @@ void capture_update_socket(void)
         rx_len = 0;
         at_text_clear();
         at_session_set_active(0);
+        at_interact_set_wanted(0);
+        at_ui_clear();
     }
 }
 
@@ -536,6 +714,46 @@ void capture_frame_delivered(void)
 {
     ensure_frame_sems();
     if (frame.ready_sem) sem_post(frame.ready_sem);
+}
+
+static bool send_overlay_message(const void *message, size_t size)
+{
+    const int fd = data.connfd;
+    if (fd < 0)
+        return false;
+
+    ssize_t sent;
+    do {
+        sent = send(fd, message, size, MSG_NOSIGNAL | MSG_DONTWAIT);
+    } while (sent < 0 && errno == EINTR);
+
+    if (sent > 0 && (size_t)sent != size)
+        shutdown(fd, SHUT_RDWR);
+
+    return sent == (ssize_t)size;
+}
+
+bool capture_send_event(const struct capture_event_data *event)
+{
+    return send_overlay_message(event, sizeof(*event));
+}
+
+bool capture_send_text(uint8_t kind, const char *text, uint32_t length)
+{
+    if (length > CAPTURE_TEXT_EVENT_MAX || (length && !text))
+        return false;
+
+    const struct capture_text_event header = {
+        .type = CAPTURE_TEXT_EVENT_TYPE,
+        .kind = kind,
+        .text_len = length,
+    };
+    uint8_t message[CAPTURE_TEXT_EVENT_HEADER_SIZE + CAPTURE_TEXT_EVENT_MAX];
+    memcpy(message, &header, sizeof(header));
+    if (length)
+        memcpy(message + sizeof(header), text, length);
+
+    return send_overlay_message(message, sizeof(header) + length);
 }
 
 void capture_gpu_frame_delivered(void)

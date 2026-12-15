@@ -19,15 +19,23 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 struct at_gl_fb_funcs {
     void (*GetIntegerv)(unsigned pname, int *params);
+    unsigned char (*IsEnabled)(unsigned cap);
+    void (*Disable)(unsigned cap);
+    void (*Enable)(unsigned cap);
     void (*BindFramebuffer)(unsigned target, unsigned framebuffer);
     void *(*GetCurrentContext)(void);
     int (*GetTextureSize)(unsigned texture, int *width, int *height);
+    uint32_t x11_window;
+    void *wl_display;
+    void *wl_surface;
 };
 
 void at_overlay_gl_draw(int width, int height, const struct at_gl_fb_funcs *fb);

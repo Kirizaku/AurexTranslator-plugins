@@ -19,6 +19,7 @@
 
 #pragma once
 
+#include <Windows.h>
 #include <cstdint>
 
 struct IDXGISwapChain;
@@ -55,7 +56,7 @@ bool at_obs_uses_gpu();
 bool at_obs_uses_cpu();
 bool at_obs_d3d9_install();
 void at_obs_d3d9_uninstall();
-void at_obs_d3d9_present(IDirect3DDevice9* device);
+void at_obs_d3d9_present(IDirect3DDevice9* device, HWND window);
 void at_obs_d3d9_reset(IDirect3DDevice9* device);
 bool at_d3d9_probe_present(void** present, void** present_ex, void** present_swap,
                            void** reset, void** reset_ex);

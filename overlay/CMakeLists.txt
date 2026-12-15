@@ -9,6 +9,7 @@ set(AT_OVERLAY_COMMON "${CMAKE_CURRENT_SOURCE_DIR}/src/common")
 set(AT_OVERLAY_WIN "${CMAKE_CURRENT_SOURCE_DIR}/src/windows")
 set(AT_OVERLAY_LINUX "${CMAKE_CURRENT_SOURCE_DIR}/src/linux")
 set(IMGUI_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui")
+set(IMFILEBROWSER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/imgui-filebrowser")
 set(AT_PLUGINS_INCLUDE "${CMAKE_CURRENT_SOURCE_DIR}/../include")
 
 if(WIN32)

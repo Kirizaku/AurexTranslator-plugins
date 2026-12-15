@@ -18,6 +18,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
+#include "win_input.h"
 #include <d3d11.h>
 #include <dxgi.h>
 
@@ -46,6 +47,7 @@ struct OverlayD3D11 {
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
     UINT        sample_count = 1;
 
+    HWND          window  = nullptr;
     ImGuiContext* imgui     = nullptr;
     bool          imgui_ok  = false;
 };
@@ -125,6 +127,7 @@ bool ensure_targets(IDXGISwapChain* swap)
 {
     DXGI_SWAP_CHAIN_DESC desc = {};
     if (FAILED(swap->GetDesc(&desc))) return false;
+    g_ov.window = desc.OutputWindow;
 
     const bool changed = (desc.BufferDesc.Width  != g_ov.width) ||
                          (desc.BufferDesc.Height != g_ov.height) ||
@@ -222,6 +225,7 @@ void draw_overlay()
     io.DeltaTime   = frame_delta();
 
     ImGui_ImplDX11_NewFrame();
+    at::win_input_feed(io, g_ov.window, g_ov.width, g_ov.height);
     ImGui::NewFrame();
     build_ui();
     ImGui::Render();
