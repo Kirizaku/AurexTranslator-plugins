@@ -32,7 +32,7 @@ The system consists of four key components that exchange data via a **named-pipe
 - `at-injector` (in `bin/`) — CLI utility for loading (`load`) or unloading (`unload`) libraries into the address space of a running process. Available for x86 and x64.
 
 ### 3. In-game Overlay (`overlay/`)
-- `libat-overlay` — draws the translated text over the game and sends the game image back to Aurex Translator for OCR
+- `libat-overlay` — draws translated text over the game, captures frames for OCR, and supports experimental mouse control for moving/resizing the panel and using overlay controls
 - Windows: one DLL, loaded into the game by `libat-injector`, that hooks Direct3D 9/10/11/12 and OpenGL and is also registered as a Vulkan layer
 - Linux: a Vulkan layer and an OpenGL `LD_PRELOAD` shim, both enabled by a launcher script that Aurex Translator creates
 - Talks to the application over its own named-pipe/socket protocol (`include/host/overlay_protocol.h`)
