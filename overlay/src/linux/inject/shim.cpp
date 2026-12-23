@@ -2438,24 +2438,40 @@ EXPORT int XIUngrabDevice(Display* display, int deviceid, Time time)
 }
 
 // Filter game keyboard events without taking shortcuts away from the window manager
-// Synthetic releases from the overlay must pass to clear keys held by the game
+static pthread_mutex_t g_x11_key_state_lock = PTHREAD_MUTEX_INITIALIZER;
+static bool g_x11_game_keys[256]{};
+
+static bool x11_discard_key_event(int type, unsigned int keycode)
+{
+    if (keycode >= 256) return type == KeyPress && g_x11_raw_block.load();
+
+    pthread_mutex_lock(&g_x11_key_state_lock);
+    const bool blocked = g_x11_raw_block.load(std::memory_order_relaxed);
+    bool discard = false;
+    if (type == KeyPress) {
+        discard = blocked;
+        if (!blocked) g_x11_game_keys[keycode] = true;
+    } else {
+        const bool game_received_press = g_x11_game_keys[keycode];
+        g_x11_game_keys[keycode] = false;
+        discard = blocked && !game_received_press;
+    }
+    pthread_mutex_unlock(&g_x11_key_state_lock);
+    return discard;
+}
+
 static bool x11_discard_input(const XEvent* event)
 {
     if (!event) return false;
-    if (event->type == KeyPress || event->type == KeyRelease) {
-        if (!g_x11_raw_block.load()) return false;
-    } else if (!g_x11_raw_block.load()) {
+    if (event->type == KeyPress || event->type == KeyRelease)
+        return x11_discard_key_event(event->type, event->xkey.keycode);
+    if (!g_x11_raw_block.load())
         return false;
-    }
     switch (event->type) {
-    case KeyPress:
     case ButtonPress:
     case MotionNotify:
         return true;
-    case KeyRelease:
     case ButtonRelease:
-        // Let release edges through so XTest releases can clear state cached by SDL/game loops
-        // Presses remain filtered, so these cannot activate game actions
         return false;
     case GenericEvent:
         // XI2 delivers raw and window mouse/key events through XGenericEventCookie
@@ -2754,13 +2770,32 @@ static bool sdl_keyboard_event(const void* event)
 
 static bool sdl_discard_input(const void* event)
 {
-    if (!event || !g_x11_raw_block.load(std::memory_order_relaxed))
-        return false;
+    if (!event) return false;
 
     uint32_t type = 0;
     std::memcpy(&type, event, sizeof(type));
-    if (sdl_keyboard_event(event))
-        return type != 0x301; // let SDL_KEYUP clear state from keys held before capture
+    if (sdl_keyboard_event(event)) {
+        int scancode = -1;
+        std::memcpy(&scancode, static_cast<const unsigned char*>(event) + 16, sizeof(scancode));
+        static pthread_mutex_t key_state_lock = PTHREAD_MUTEX_INITIALIZER;
+        static bool game_keys[512]{};
+        pthread_mutex_lock(&key_state_lock);
+        const bool blocked = g_x11_raw_block.load(std::memory_order_relaxed);
+        bool discard = false;
+        if (type == 0x300) {
+            discard = blocked;
+            if (!blocked && scancode >= 0 && scancode < 512)
+                game_keys[scancode] = true;
+        } else {
+            const bool game_received_press = scancode >= 0 && scancode < 512 && game_keys[scancode];
+            if (scancode >= 0 && scancode < 512)
+                game_keys[scancode] = false;
+            discard = blocked && !game_received_press;
+        }
+        pthread_mutex_unlock(&key_state_lock);
+        return discard;
+    }
+    if (!g_x11_raw_block.load(std::memory_order_relaxed)) return false;
     if (sdl_mouse_event(event))
         return type != 0x402; // let SDL_MOUSEBUTTONUP clear held mouse buttons
     return false;
