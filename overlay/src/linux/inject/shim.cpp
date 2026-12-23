@@ -3438,6 +3438,20 @@ static bool is_libdl_handle(void* handle)
     return std::strcmp(base, "libdl.so.2") == 0 || std::strcmp(base, "libdl.so") == 0;
 }
 
+static bool is_sdl3_symbol(void* symbol)
+{
+    Dl_info info{};
+    if (!dladdr(symbol, &info) || !info.dli_fname)
+        return false;
+
+    const char* base = std::strrchr(info.dli_fname, '/');
+    base = base ? base + 1 : info.dli_fname;
+    constexpr char soname[] = "libSDL3.so";
+    const size_t length = sizeof(soname) - 1;
+    return std::strncmp(base, soname, length) == 0 &&
+           (base[length] == '\0' || base[length] == '.');
+}
+
 EXPORT void* dlsym(void* handle, const char* name)
 {
     if (!name) return real_dlsym(handle, name);
@@ -3449,7 +3463,9 @@ EXPORT void* dlsym(void* handle, const char* name)
         // SDL exposes optional entry points; do not invent one for an older SDL
         if (std::strncmp(name, "SDL_", 4) == 0) {
             void* actual = handle == RTLD_DEFAULT ? sdl_real(name) : real_dlsym(handle, name);
-            if (!actual) return nullptr;
+            // sdl2-compat resolves the SDL3 implementation by name
+            if (!actual || is_sdl3_symbol(actual))
+                return actual;
             LOG("x11: SDL input hook resolved: %s", name);
         }
         return ours;
@@ -3465,7 +3481,9 @@ EXPORT void* dlvsym(void* handle, const char* name, const char* version)
     if (void* ours = our_hook_for(name, __builtin_return_address(0))) {
         if (std::strncmp(name, "SDL_", 4) == 0) {
             void* actual = real_dlvsym(handle == RTLD_DEFAULT ? RTLD_NEXT : handle, name, version);
-            if (!actual) return nullptr;
+            // sdl2-compat resolves the SDL3 implementation by name
+            if (!actual || is_sdl3_symbol(actual))
+                return actual;
         }
         return ours;
     }
