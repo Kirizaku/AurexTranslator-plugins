@@ -69,6 +69,8 @@ PluginWorker::PluginWorker(const QStringList &args, QObject *parent)
     : QObject(parent)
 {
     m_processName = args.at(0);
+    m_processNames = QStringList{m_processName};
+    m_processNames.append(args.mid(4));
     m_pluginName = args.at(1);
 
     const QStringList entries = args.at(2).split(";", Qt::SkipEmptyParts);
@@ -120,12 +122,22 @@ void PluginWorker::run()
     }
 
     m_processFound = false;
-    emitMessage(tr("Searching for process: %1").arg(m_processName));
+    emitMessage(tr("Searching for process: %1").arg(m_processNames.join(", ")));
 
     m_pid_t pid = 0;
 
     while (m_running) {
         pid = get_pid(m_processName);
+        if (!pid && !m_pid) {
+            for (const auto &candidate : m_processNames) {
+                if (candidate == m_processName) continue;
+                pid = get_pid(candidate);
+                if (pid) {
+                    m_processName = candidate;
+                    break;
+                }
+            }
+        }
         handleProcessState(pid);
         QThread::msleep(100);
     }
@@ -340,7 +352,7 @@ void PluginWorker::onProcessLost()
     m_pid = 0;
 
     emit processLost(m_pluginName, m_processName);
-    emitMessage(tr("Searching for process: %1").arg(m_processName));
+    emitMessage(tr("Searching for process: %1").arg(m_processNames.join(", ")));
 }
 
 void PluginWorker::startPipeServer(const std::string& pipeName)

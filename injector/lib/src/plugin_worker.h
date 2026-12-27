@@ -109,6 +109,7 @@ private:
 
     m_pid_t m_pid = 0;
     QString m_processName;
+    QStringList m_processNames;
     QString m_pluginName;
     QString m_settingsText;
     QMap<QString, QString> m_archPaths;
