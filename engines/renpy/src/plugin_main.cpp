@@ -104,10 +104,6 @@ static void cleanup() {
         restore_hook(reinterpret_cast<uintptr_t>(g_unicode_api.fmt), orig_bytes, patch_size);
     }
 
-    g_pipe->close();
-#if defined(__linux__)
-    g_pipe->unlink();
-#endif
     delete g_pipe;
 }
 

@@ -274,10 +274,6 @@ static void cleanup() {
     restore_hook(SECOND_ADDR, orig_second, SECOND_SIZE);
     restore_hook(THIRD_ADDR,  orig_third,  THIRD_SIZE);
 
-    g_pipe->close();
-#if defined(__linux__)
-    g_pipe->unlink();
-#endif
     delete g_pipe;
 }
 

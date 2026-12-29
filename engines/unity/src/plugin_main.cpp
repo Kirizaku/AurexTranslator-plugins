@@ -78,11 +78,10 @@ static void cleanup() {
     g_pipe = nullptr;
     if (!pipe) return;
 
-    pipe->close();
-#if defined(__linux__)
-    pipe->unlink();
-#endif
-    if (drained) delete pipe;
+    if (drained)
+        delete pipe;
+    else
+        pipe->close();
 }
 
 #if defined(_WIN32)

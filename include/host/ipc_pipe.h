@@ -14,6 +14,7 @@
 #include <windows.h>
 #else
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <poll.h>
 #include <unistd.h>
@@ -62,6 +63,8 @@ private:
     int         m_fd        = -1;
     int         m_server_fd = -1;
     std::string m_socket_path;
+    dev_t m_socket_dev{};
+    ino_t m_socket_ino{};
 #endif
 
     bool write_all(const void* buf, size_t len) {
@@ -130,23 +133,30 @@ public:
             }
         }
 #else
-        m_socket_path = "/tmp/" + name + ".sock";
+        const std::string path = "/tmp/" + name + ".sock";
+        sockaddr_un addr{};
+        if (path.size() >= sizeof(addr.sun_path)) return;
+        addr.sun_family = AF_UNIX;
+        std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+
         if (is_server) {
             m_server_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
             if (m_server_fd == -1) return;
-            struct sockaddr_un addr{};
-            addr.sun_family = AF_UNIX;
-            strncpy(addr.sun_path, m_socket_path.c_str(), sizeof(addr.sun_path) - 1);
-            ::unlink(m_socket_path.c_str());
+
+            struct stat info{};
+            if (::lstat(path.c_str(), &info) == 0) {
+                if (!S_ISSOCK(info.st_mode) || ::unlink(path.c_str()) != 0) return;
+            }
             if (::bind(m_server_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == -1) return;
+            if (::lstat(path.c_str(), &info) != 0 || !S_ISSOCK(info.st_mode)) return;
+            m_socket_path = path;
+            m_socket_dev = info.st_dev;
+            m_socket_ino = info.st_ino;
             if (::listen(m_server_fd, 1) == -1) return;
             m_valid = true;
         } else {
             m_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
             if (m_fd == -1) return;
-            struct sockaddr_un addr{};
-            addr.sun_family = AF_UNIX;
-            strncpy(addr.sun_path, m_socket_path.c_str(), sizeof(addr.sun_path) - 1);
             for (int i = 0; i < 10 && !m_valid; ++i) {
                 if (::connect(m_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
                     m_valid = true;
@@ -258,14 +268,13 @@ public:
             ::close(fd);
         }
         int sfd = std::exchange(m_server_fd, -1);
-        if (sfd != -1) ::close(sfd);
-#endif
-    }
-
-    void unlink() {
-#ifndef _WIN32
-        if (!m_socket_path.empty())
-            ::unlink(m_socket_path.c_str());
+        if (sfd != -1) {
+            struct stat info{};
+            if (!m_socket_path.empty() && ::lstat(m_socket_path.c_str(), &info) == 0 &&
+                info.st_dev == m_socket_dev && info.st_ino == m_socket_ino)
+                ::unlink(m_socket_path.c_str());
+            ::close(sfd);
+        }
 #endif
     }
 

@@ -202,8 +202,6 @@ static void cleanup() {
                          g_orig_bytes[i], g_hooks[i].patch_size);
         }
     }
-    g_pipe->unlink();
-    g_pipe->close();
     delete g_pipe;
 }
 

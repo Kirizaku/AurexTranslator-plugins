@@ -53,10 +53,6 @@ static void cleanup() {
     if (original_fwrite_addr)
         restore_hook(reinterpret_cast<uintptr_t>(original_fwrite_addr), original_code, hook_size);
 
-    g_pipe->close();
-#if defined(__linux__)
-    g_pipe->unlink();
-#endif
     delete g_pipe;
 }
 
