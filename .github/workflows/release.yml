@@ -161,6 +161,16 @@ jobs:
           # linux.tar.gz
           mkdir -p pkg/linux
           cp -a artifacts/linux/plugins pkg/linux/
+          for platform in windows linux; do
+            dest="pkg/$platform/plugins/bin/textractor"
+            mkdir -p "$dest"
+            cp engines/textractor/third_party/LICENSE "$dest/"
+            cp engines/textractor/NOTICE "$dest/"
+            cp engines/textractor/third_party/texthook/minhook/LICENSE.txt "$dest/MinHook-LICENSE.txt"
+          done
+          for arch in x86 x64; do
+            cp -a "artifacts/win-$arch/plugins/bin/textractor/$arch" pkg/linux/plugins/bin/textractor/
+          done
           # upload-artifact / download-artifact do not keep file permissions: the app registers at-injector
           # (plugins/bin) only if the file is executable.
           find pkg/linux/plugins -type f \( -name '*.so' -o -path '*/bin/*' \) -exec chmod +x {} +

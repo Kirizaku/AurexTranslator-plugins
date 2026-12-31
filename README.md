@@ -114,10 +114,14 @@ The repository provides a template (`example/`) for creating new plugins.
 | Component | License | Path |
 |-----------|----------|------|
 | **Game plugins** (`games/*`) | MIT | `/games/` |
-| **Engine plugins** (`engines/*`) | MIT | `/engines/` |
+| **Engine plugins** (except Textractor) | MIT | `/engines/` |
+| **libat-textractor** | [GPL-3.0-or-later](engines/textractor/LICENSE) | `/engines/textractor/` |
+| **Textractor CLI and texthook.dll** | [GPL-3.0](engines/textractor/third_party/LICENSE) | `/engines/textractor/third_party/` |
 | **Example plugin** (`example/*`) | MIT | `/example/` |
 | **libat-injector** | GPL-3.0 | `/injector/libat-injector/` |
 | **at-injector** (CLI utility) | MIT | `/injector/bin/` |
 | **libat-overlay** (in-game overlay) | GPL-2.0-or-later, includes code from obs-vkcapture, obs-studio, MangoHud, ReShade and Dear ImGui (see [`overlay/NOTICE`](overlay/NOTICE)) | `/overlay/` |
+
+Textractor and MinHook sources are bundled locally for the x86 and x64 builds. See [Textractor credits and revisions](engines/textractor/NOTICE).
 
 Bundled third-party code keeps its own license file next to it: Hacker Disassembler Engine (BSD 2-clause, `include/hook/hde/`), Python 3.10 headers (PSF License, `engines/renpy/src/python/`), Dear ImGui (MIT, `overlay/third_party/imgui/`) and Microsoft Detours (MIT, `overlay/third_party/detours/`). ReShade-derived Windows input handling is BSD-3-Clause (see `overlay/NOTICE`). On Linux `libat-injector` also links libcap statically (BSD-3-Clause or GPL-2.0) and Qt dynamically (LGPL-3.0). Binary releases ship the full license texts in `THIRD-PARTY-LICENSES`.

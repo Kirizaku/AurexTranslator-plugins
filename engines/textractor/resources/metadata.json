@@ -1,0 +1,11 @@
+{
+    "name": "libat-textractor",
+    "provider": "libat-textractor",
+    "version": "1.0.0",
+    "minAppVersion": "0.0.11",
+    "dependencies": ["textractor-cli", "texthook"],
+    "description": "Textractor CLI for Windows games",
+    "type": "hook",
+    "category": "engine",
+    "target": { "title": "Textractor" }
+}

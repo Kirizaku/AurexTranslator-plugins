@@ -1,0 +1,18 @@
+[
+    {
+        "name": "textractor-cli",
+        "file": "TextractorCLI.exe",
+        "description": "Textractor command-line client",
+        "type": "runtime",
+        "version": "5.2.0",
+        "minAppVersion": "0.0.11"
+    },
+    {
+        "name": "texthook",
+        "file": "texthook.dll",
+        "description": "Textractor text capture library",
+        "type": "runtime",
+        "version": "5.2.0",
+        "minAppVersion": "0.0.11"
+    }
+]

@@ -1,0 +1,14 @@
+libat-textractor — GPL-3.0-or-later (see LICENSE)
+
+Textractor — GPL-3.0 (third_party/LICENSE)
+https://github.com/Artikash/Textractor
+Revision df5b830d1757a66aa162f8081e99d42c9bd50488
+The host, texthook, shared headers and text.cpp are included for the Windows
+runtime. The local CMake project builds the CLI and hook library. The local CLI limits
+command length and parses process IDs as unsigned integers.
+
+MinHook — BSD-2-Clause (third_party/texthook/minhook/LICENSE.txt)
+https://github.com/TsudaKageyu/minhook
+Revision 423d1e45af2ed2719a5c31e990e935ef301ed9c3
+The bundled license also covers the Hacker Disassembler Engine.
+The bundled MinHook trampoline uses the shared HDE sources in include/hook/hde.
