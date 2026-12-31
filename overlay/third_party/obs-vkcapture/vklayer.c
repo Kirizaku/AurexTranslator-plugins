@@ -62,6 +62,7 @@ struct vk_swap_data {
     struct vk_obj_node node;
 
     VkExtent2D image_extent;
+    VkImageUsageFlags usage;
     VkFormat format;
     VkColorSpaceKHR color_space;
     uint64_t winid;
@@ -287,13 +288,15 @@ static struct vk_queue_data *add_queue_data(struct vk_data *data, VkQueue queue,
         vk_alloc(ac, sizeof(struct vk_queue_data),
                 _Alignof(struct vk_queue_data),
                 VK_SYSTEM_ALLOCATION_SCOPE_DEVICE);
+    if (!queue_data)
+        return NULL;
     add_obj_data(&data->queues, (uintptr_t)queue, queue_data);
     queue_data->fam_idx = fam_idx;
     queue_data->supports_transfer = supports_transfer;
     queue_data->frames = NULL;
     queue_data->frame_index = 0;
     queue_data->frame_count = 0;
-    if (supports_graphics)
+    if (supports_graphics && !data->graphics_queue)
         data->graphics_queue = queue;
     return queue_data;
 }
@@ -589,7 +592,7 @@ static int32_t vk_format_to_drm(VkFormat vk)
 }
 
 static inline bool vk_shtex_init_vulkan_tex(struct vk_data *data,
-        struct vk_swap_data *swap)
+        struct vk_swap_data *swap, VkFormat format)
 {
     struct vk_device_funcs *funcs = &data->funcs;
     struct vk_inst_funcs *ifuncs =
@@ -602,8 +605,8 @@ static inline bool vk_shtex_init_vulkan_tex(struct vk_data *data,
 
     hlog("Texture %s %ux%u", vk_format_to_str(swap->format), swap->image_extent.width, swap->image_extent.height);
 
-    if (vk_format_to_drm(swap->format) != -1) {
-        swap->export_format = swap->format;
+    if (vk_format_to_drm(format) != -1) {
+        swap->export_format = format;
     } else {
         swap->export_format = VK_FORMAT_B8G8R8A8_UNORM;
         hlog("Converting to %s", vk_format_to_str(swap->export_format));
@@ -878,25 +881,34 @@ static inline bool vk_shtex_init_vulkan_tex(struct vk_data *data,
     return true;
 }
 
-static bool vk_shtex_init(struct vk_data *data, struct vk_swap_data *swap)
+static void vk_shtex_send(struct vk_swap_data *swap, VkColorSpaceKHR color_space)
 {
-    if (!vk_shtex_init_vulkan_tex(data, swap)) {
+    capture_init_shtex(swap->image_extent.width, swap->image_extent.height,
+        vk_format_to_drm(swap->export_format),
+        swap->dmabuf_strides, swap->dmabuf_offsets, swap->dmabuf_modifier,
+        swap->winid, /*flip*/false, color_space,
+        swap->dmabuf_nfd, swap->dmabuf_fds);
+}
+
+static bool vk_shtex_init(struct vk_data *data, struct vk_swap_data *swap,
+        VkFormat format, VkColorSpaceKHR color_space)
+{
+    if (!vk_shtex_init_vulkan_tex(data, swap, format)) {
         return false;
     }
 
     data->cur_swap = swap;
 
-    capture_init_shtex(swap->image_extent.width, swap->image_extent.height,
-        vk_format_to_drm(swap->export_format),
-        swap->dmabuf_strides, swap->dmabuf_offsets, swap->dmabuf_modifier,
-        swap->winid, /*flip*/false, swap->color_space,
-        swap->dmabuf_nfd, swap->dmabuf_fds);
+    vk_shtex_send(swap, color_space);
 
     hlog("------------------ vulkan capture started ------------------");
     return true;
 }
 
-static void vk_shtex_create_frame_objects(struct vk_data *data,
+static void vk_shtex_destroy_frame_objects(struct vk_data *data,
+        struct vk_queue_data *queue_data);
+
+static bool vk_shtex_create_frame_objects(struct vk_data *data,
         struct vk_queue_data *queue_data,
         uint32_t image_count)
 {
@@ -904,9 +916,11 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
         vk_alloc(data->ac, image_count * sizeof(struct vk_frame_data),
                 _Alignof(struct vk_frame_data),
                 VK_SYSTEM_ALLOCATION_SCOPE_OBJECT);
+    if (!queue_data->frames)
+        return false;
     memset(queue_data->frames, 0, image_count * sizeof(struct vk_frame_data));
     queue_data->frame_index = 0;
-    queue_data->frame_count = image_count;
+    queue_data->frame_count = 0;
 
     VkDevice device = data->device;
     for (uint32_t image_index = 0; image_index < image_count;
@@ -914,6 +928,7 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
         struct vk_frame_data *frame_data =
             &queue_data->frames[image_index];
 
+        queue_data->frame_count++;
         VkCommandPoolCreateInfo cpci;
         cpci.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
         cpci.pNext = NULL;
@@ -925,6 +940,10 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
 #ifdef DEBUG_EXTRA
         hlog("CreateCommandPool %s", result_to_str(res));
 #endif
+        if (res != VK_SUCCESS) {
+            frame_data->cmd_pool = VK_NULL_HANDLE;
+            goto fail;
+        }
 
         VkCommandBufferAllocateInfo cbai;
         cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -938,6 +957,10 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
 #ifdef DEBUG_EXTRA
         hlog("AllocateCommandBuffers %s", result_to_str(res));
 #endif
+        if (res != VK_SUCCESS) {
+            frame_data->cmd_buffer = VK_NULL_HANDLE;
+            goto fail;
+        }
         GET_LDT(frame_data->cmd_buffer) = GET_LDT(device);
 
         VkFenceCreateInfo fci = {};
@@ -949,6 +972,10 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
 #ifdef DEBUG_EXTRA
         hlog("CreateFence %s", result_to_str(res));
 #endif
+        if (res != VK_SUCCESS) {
+            frame_data->fence = VK_NULL_HANDLE;
+            goto fail;
+        }
 
         VkSemaphoreCreateInfo sci = {};
         sci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
@@ -959,7 +986,16 @@ static void vk_shtex_create_frame_objects(struct vk_data *data,
 #ifdef DEBUG_EXTRA
         hlog("CreateSemaphore %s", result_to_str(res));
 #endif
+        if (res != VK_SUCCESS) {
+            frame_data->semaphore = VK_NULL_HANDLE;
+            goto fail;
+        }
     }
+    return true;
+
+fail:
+    vk_shtex_destroy_frame_objects(data, queue_data);
+    return false;
 }
 
 static void vk_shtex_destroy_fence(struct vk_data *data, bool *cmd_buffer_busy,
@@ -1001,7 +1037,7 @@ static void vk_shtex_destroy_frame_objects(struct vk_data *data,
     queue_data->frame_count = 0;
 }
 
-static void vk_shtex_capture(struct vk_data *data,
+static bool vk_shtex_capture(struct vk_data *data,
         struct vk_device_funcs *funcs,
         struct vk_swap_data *swap, uint32_t idx,
         VkQueue queue, VkPresentInfoKHR *info)
@@ -1022,16 +1058,22 @@ static void vk_shtex_capture(struct vk_data *data,
     /* do image copy                                          */
 
     const uint32_t image_index = info->pImageIndices[idx];
+    if (!swap->swap_images || image_index >= swap->image_count ||
+            !swap->export_image || info->waitSemaphoreCount > MAX_PRESENT_SWAP_SEMAPHORE_COUNT)
+        return false;
     VkImage cur_backbuffer = swap->swap_images[image_index];
 
     struct vk_queue_data *queue_data = get_queue_data(data, queue);
+    if (!queue_data || !queue_data->supports_transfer)
+        return false;
     uint32_t fam_idx = queue_data->fam_idx;
 
     const uint32_t image_count = swap->image_count;
     if (queue_data->frame_count < image_count) {
         if (queue_data->frame_count > 0)
             vk_shtex_destroy_frame_objects(data, queue_data);
-        vk_shtex_create_frame_objects(data, queue_data, image_count);
+        if (!vk_shtex_create_frame_objects(data, queue_data, image_count))
+            return false;
     }
 
     const uint32_t frame_index = queue_data->frame_index;
@@ -1046,6 +1088,8 @@ static void vk_shtex_capture(struct vk_data *data,
 #ifdef DEBUG_EXTRA
     hlog("ResetCommandPool %s", result_to_str(res));
 #endif
+    if (res != VK_SUCCESS)
+        return false;
 
     const VkCommandBuffer cmd_buffer = frame_data->cmd_buffer;
     res = funcs->BeginCommandBuffer(cmd_buffer, &begin_info);
@@ -1053,6 +1097,8 @@ static void vk_shtex_capture(struct vk_data *data,
 #ifdef DEBUG_EXTRA
     hlog("BeginCommandBuffer %s", result_to_str(res));
 #endif
+    if (res != VK_SUCCESS)
+        return false;
 
     /* ------------------------------------------------------ */
     /* transition cur_backbuffer to transfer source state     */
@@ -1173,31 +1219,21 @@ static void vk_shtex_capture(struct vk_data *data,
             VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
             0, 0, NULL, 0, NULL, 2, mb);
 
-    funcs->EndCommandBuffer(cmd_buffer);
+    if (funcs->EndCommandBuffer(cmd_buffer) != VK_SUCCESS)
+        return false;
 
     /* ------------------------------------------------------ */
 
     VkSubmitInfo submit_info;
     submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
     submit_info.pNext = NULL;
-    submit_info.waitSemaphoreCount = 0;
-    submit_info.pWaitSemaphores = NULL;
-    submit_info.pWaitDstStageMask = NULL;
+    submit_info.waitSemaphoreCount = info->waitSemaphoreCount;
+    submit_info.pWaitSemaphores = info->pWaitSemaphores;
+    submit_info.pWaitDstStageMask = semaphore_dst_stage_masks;
     submit_info.commandBufferCount = 1;
     submit_info.pCommandBuffers = &cmd_buffer;
-    submit_info.signalSemaphoreCount = 0;
-    submit_info.pSignalSemaphores = NULL;
-
-    if (info->waitSemaphoreCount <= MAX_PRESENT_SWAP_SEMAPHORE_COUNT) {
-        submit_info.waitSemaphoreCount = info->waitSemaphoreCount;
-        submit_info.pWaitSemaphores = info->pWaitSemaphores;
-        submit_info.pWaitDstStageMask = semaphore_dst_stage_masks;
-        submit_info.signalSemaphoreCount = 1;
-        submit_info.pSignalSemaphores = &frame_data->semaphore;
-
-        info->waitSemaphoreCount = 1;
-        info->pWaitSemaphores = &frame_data->semaphore;
-    }
+    submit_info.signalSemaphoreCount = 1;
+    submit_info.pSignalSemaphores = &frame_data->semaphore;
 
     const VkFence fence = frame_data->fence;
     res = funcs->QueueSubmit(queue, 1, &submit_info, fence);
@@ -1206,8 +1242,13 @@ static void vk_shtex_capture(struct vk_data *data,
     hlog("QueueSubmit %s", result_to_str(res));
 #endif
 
-    if (res == VK_SUCCESS)
-        frame_data->cmd_buffer_busy = true;
+    if (res != VK_SUCCESS)
+        return false;
+
+    frame_data->cmd_buffer_busy = true;
+    info->waitSemaphoreCount = 1;
+    info->pWaitSemaphores = &frame_data->semaphore;
+    return true;
 }
 
 static inline bool valid_rect(struct vk_swap_data *swap)
@@ -1219,8 +1260,13 @@ static inline bool valid_rect(struct vk_swap_data *swap)
 static void vk_capture(struct vk_data *data, VkQueue queue,
         VkPresentInfoKHR *info)
 {
-    // Use first swapchain ??
+    if (!info->swapchainCount || !info->pSwapchains || !info->pImageIndices ||
+            !data->funcs.GetMemoryFdKHR)
+        return;
     struct vk_swap_data *swap = get_swap_data(data, info->pSwapchains[0]);
+
+    if (!swap)
+        return;
 
     capture_update_socket();
 
@@ -1229,7 +1275,7 @@ static void vk_capture(struct vk_data *data, VkQueue queue,
     }
 
     if (capture_should_init()) {
-        if (valid_rect(swap) && !vk_shtex_init(data, swap)) {
+        if (valid_rect(swap) && !vk_shtex_init(data, swap, swap->format, swap->color_space)) {
             vk_shtex_free(data);
             data->valid = false;
             hlog("vk_shtex_init failed");
@@ -1563,7 +1609,7 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device,
     GETADDR(WaitForFences);
     GETADDR(ResetFences);
     GETADDR(GetImageSubresourceLayout);
-    GETADDR(GetMemoryFdKHR);
+    dfuncs->GetMemoryFdKHR = (PFN_vkGetMemoryFdKHR)gdpa(device, "vkGetMemoryFdKHR");
     GETADDR(CreateSemaphore);
     GETADDR(DestroySemaphore);
 
@@ -1622,9 +1668,8 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device,
 
     free(device_extensions);
 
-    if (!extensions_found) {
-        return ret;
-    }
+    if (!extensions_found)
+        dfuncs->GetMemoryFdKHR = NULL;
 
     data->inst_data = idata;
 
@@ -1639,22 +1684,42 @@ static VkResult VKAPI_CALL OBS_CreateDevice(VkPhysicalDevice phy_device,
             phy_device, &queue_family_property_count, NULL);
     VkQueueFamilyProperties *queue_family_properties = (VkQueueFamilyProperties*)malloc(
             sizeof(VkQueueFamilyProperties) * queue_family_property_count);
+    if (!queue_family_properties)
+        return ret;
     ifuncs->GetPhysicalDeviceQueueFamilyProperties(
             phy_device, &queue_family_property_count,
             queue_family_properties);
 
+    PFN_vkGetDeviceQueue2 get_device_queue2 =
+        (PFN_vkGetDeviceQueue2)gdpa(device, "vkGetDeviceQueue2");
     for (uint32_t info_index = 0, info_count = info->queueCreateInfoCount;
             info_index < info_count; ++info_index) {
         const VkDeviceQueueCreateInfo *queue_info =
             &info->pQueueCreateInfos[info_index];
+        if (queue_info->flags & VK_DEVICE_QUEUE_CREATE_PROTECTED_BIT)
+            continue;
+        if (queue_info->flags && !get_device_queue2)
+            continue;
         for (uint32_t queue_index = 0,
                 queue_count = queue_info->queueCount;
                 queue_index < queue_count; ++queue_index) {
             const uint32_t family_index =
                 queue_info->queueFamilyIndex;
-            VkQueue queue;
-            data->funcs.GetDeviceQueue(device, family_index,
-                    queue_index, &queue);
+            VkQueue queue = VK_NULL_HANDLE;
+            if (queue_info->flags) {
+                const VkDeviceQueueInfo2 query = {
+                    .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_INFO_2,
+                    .flags = queue_info->flags,
+                    .queueFamilyIndex = family_index,
+                    .queueIndex = queue_index,
+                };
+                get_device_queue2(device, &query, &queue);
+            } else {
+                data->funcs.GetDeviceQueue(device, family_index,
+                        queue_index, &queue);
+            }
+            if (!queue)
+                continue;
             const bool supports_transfer =
                 (queue_family_properties[family_index]
                  .queueFlags &
@@ -1724,6 +1789,9 @@ static void VKAPI_CALL OBS_DestroyDevice(VkDevice device,
     destroy_device(device, ac);
 }
 
+static void vk_track_swapchain(struct vk_data *data, const VkSwapchainCreateInfoKHR *cinfo,
+        const VkAllocationCallbacks *ac, VkSwapchainKHR sc);
+
 static VkResult VKAPI_CALL
 OBS_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *cinfo,
         const VkAllocationCallbacks *ac, VkSwapchainKHR *p_sc)
@@ -1744,9 +1812,17 @@ OBS_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *cinfo,
         return funcs->CreateSwapchainKHR(device, cinfo, ac, p_sc);
     }
 
-    VkSwapchainKHR sc = *p_sc;
+    vk_track_swapchain(data, &info, ac, *p_sc);
+    return VK_SUCCESS;
+}
+
+static void vk_track_swapchain(struct vk_data *data, const VkSwapchainCreateInfoKHR *cinfo,
+        const VkAllocationCallbacks *ac, VkSwapchainKHR sc)
+{
+    VkDevice device = data->device;
+    struct vk_device_funcs *funcs = &data->funcs;
     uint32_t count = 0;
-    res = funcs->GetSwapchainImagesKHR(device, sc, &count, NULL);
+    VkResult res = funcs->GetSwapchainImagesKHR(device, sc, &count, NULL);
 #ifndef NDEBUG
     hlog("GetSwapchainImagesKHR %s", result_to_str(res));
 #endif
@@ -1762,20 +1838,19 @@ OBS_CreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *cinfo,
 #ifndef NDEBUG
             hlog("GetSwapchainImagesKHR %s", result_to_str(res));
 #endif
+            swap_data->usage = cinfo->imageUsage;
             swap_data->image_extent = cinfo->imageExtent;
             swap_data->format = cinfo->imageFormat;
             swap_data->color_space = cinfo->imageColorSpace;
             swap_data->winid = find_surf_winid(data->inst_data, cinfo->surface);
             swap_data->export_image = VK_NULL_HANDLE;
             swap_data->export_mem = VK_NULL_HANDLE;
-            swap_data->image_count = count;
+            swap_data->image_count = res == VK_SUCCESS && swap_data->swap_images ? count : 0;
             swap_data->dmabuf_nfd = 0;
             memset(swap_data->dmabuf_fds, -1, sizeof(swap_data->dmabuf_fds));
             swap_data->captured = false;
         }
     }
-
-    return VK_SUCCESS;
 }
 
 static void VKAPI_CALL OBS_DestroySwapchainKHR(VkDevice device,

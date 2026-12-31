@@ -26,6 +26,8 @@ bool at_bridge_collect(const struct vk_data *data, VkSwapchainKHR sc, struct at_
     struct vk_swap_data *swap = get_swap_data((struct vk_data *)data, sc);
     if (!swap || !swap->swap_images || swap->image_count == 0) return false;
 
+    if (!(swap->usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) return false;
+
     out->device = data->device;
     out->phy = data->phy_device;
     out->instance = data->inst_data ? data->inst_data->instance : VK_NULL_HANDLE;

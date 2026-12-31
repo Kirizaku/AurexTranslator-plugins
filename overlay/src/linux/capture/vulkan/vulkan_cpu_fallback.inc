@@ -17,7 +17,7 @@
     along with this program.  If not, see <http://www.gnu.org/licenses/>.
 ******************************************************************************/
 
-/* AT-only Vulkan readback fallback. The obs-vkcapture layer remains pristine */
+/* Vulkan CPU readback for AT */
 struct at_vk_cpu_state {
     VkDevice device;
     VkImage staging_image;
@@ -91,6 +91,8 @@ static bool at_vk_cpu_init(struct vk_data *data, struct vk_swap_data *swap)
         swap->format != VK_FORMAT_B8G8R8A8_SRGB &&
         swap->format != VK_FORMAT_R8G8B8A8_UNORM &&
         swap->format != VK_FORMAT_R8G8B8A8_SRGB &&
+        swap->format != VK_FORMAT_R16G16B16A16_UNORM &&
+        swap->format != VK_FORMAT_R16G16B16A16_SFLOAT &&
         !at_vk_cpu_is_10bit(swap->format)) {
         hlog("CPU fallback: unsupported swapchain format %d", (int)swap->format);
         return false;

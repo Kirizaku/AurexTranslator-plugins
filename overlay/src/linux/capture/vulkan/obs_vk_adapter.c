@@ -18,7 +18,7 @@
 ******************************************************************************/
 
 /*
- * AT adapter around the unmodified obs-vkcapture Vulkan layer
+ * AT adapter around the obs-vkcapture Vulkan layer
  * Capture creation, image export, barriers, and QueueSubmit remain upstream
  * This file supplies the AT protocol bridge and overlay renderer hooks
  */
@@ -42,13 +42,105 @@ extern void capture_frame_capture_started(void);
 extern void capture_set_method(const char *method);
 extern void capture_set_device_uuid(const uint8_t uuid[16]);
 
+static bool at_vk_wait_for_frame(struct vk_data *data)
+{
+    struct vk_queue_data *queue = get_queue_data(data, data->graphics_queue);
+    if (!queue || !queue->frame_count)
+        return false;
+
+    const uint32_t index = (queue->frame_index + queue->frame_count - 1) % queue->frame_count;
+    struct vk_frame_data *frame = &queue->frames[index];
+    return frame->cmd_buffer_busy && data->funcs.WaitForFences(data->device, 1,
+          &frame->fence, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+}
+
+static bool at_vk_capture_gpu(struct vk_data *data, struct vk_swap_data *swap,
+                              VkPresentInfoKHR *present)
+{
+    if (capture_should_init()) {
+        // AT reads BGRA8, so convert 16-bit UNORM on the GPU before export
+        const VkFormat format = swap->format == VK_FORMAT_R16G16B16A16_UNORM
+            ? VK_FORMAT_B8G8R8A8_UNORM : swap->format;
+
+        if (!vk_shtex_init(data, swap, format, swap->color_space))
+            return false;
+    }
+
+    return capture_ready() && vk_shtex_capture(data, &data->funcs, swap, 0,
+                                               data->graphics_queue, present);
+}
+
+static bool at_vk_capture(struct vk_data *data, struct vk_swap_data *swap,
+                          VkPresentInfoKHR *present)
+{
+    struct at_vk_cpu_state *cpu = at_vk_cpu_find(data->device);
+    const bool stopping = capture_should_stop();
+    const bool force_cpu = !data->funcs.GetMemoryFdKHR || capture_gpu_fallback_requested();
+
+    if (cpu && cpu->swap && (stopping || cpu->swap != swap || !capture_ready())) {
+        at_vk_cpu_release_swap(cpu);
+        capture_stop();
+    }
+    
+    if (data->cur_swap && (stopping || data->cur_swap != swap || force_cpu))
+        vk_shtex_free(data);
+
+    if (stopping || !valid_rect(swap) || (!capture_ready() && !capture_should_init()))
+        return false;
+
+    bool requested = false;
+    if (!force_cpu && !(cpu && cpu->swap)) {
+        if (present->waitSemaphoreCount > MAX_PRESENT_SWAP_SEMAPHORE_COUNT)
+            return false;
+
+        requested = capture_ready() && capture_frame_requested();
+
+        if (!requested && !capture_should_init())
+            return false;
+
+        for (uint32_t i = 0; i < present->waitSemaphoreCount; ++i)
+            semaphore_dst_stage_masks[i] = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
+
+        if (at_vk_capture_gpu(data, swap, present))
+            return requested && at_vk_wait_for_frame(data);
+
+        vk_shtex_free(data);
+        hlog("Vulkan GPU capture failed, switching to CPU readback");
+    }
+
+    // Keep CPU readback for this swapchain until capture stops or the swapchain changes
+    if (!cpu || !cpu->swap) {
+        if (!capture_should_init() || !at_vk_cpu_init(data, swap))
+            return false;
+
+        capture_frame_capture_started();
+        capture_set_method("CPU");
+        cpu = at_vk_cpu_find(data->device);
+    }
+
+    at_vk_cpu_collect(data, cpu, 0);
+    if (cpu && !cpu->capture_pending && capture_ready() && (requested || capture_frame_requested()))
+        at_vk_cpu_capture(data, swap, present->pImageIndices[0], data->graphics_queue, present);
+
+    return false;
+}
+
 static VkResult VKAPI_CALL at_vk_queue_present(VkQueue queue, const VkPresentInfoKHR *info)
 {
     struct vk_data *data = get_device_data_by_queue(queue);
     if (!data)
         return VK_ERROR_DEVICE_LOST;
 
-    if (info->swapchainCount == 0)
+    static _Thread_local VkDevice logged_device;
+    const bool first_present = logged_device != data->device;
+    if (first_present) {
+        logged_device = data->device;
+        hlog("Vulkan present: device=%p valid=%d queue=%p graphics=%p swapchains=%u",
+             (void *)data->device, data->valid, (void *)queue,
+             (void *)data->graphics_queue, info->swapchainCount);
+    }
+
+    if (!data->valid || !info->swapchainCount || !info->pSwapchains || !info->pImageIndices)
         return data->funcs.QueuePresentKHR(queue, info);
 
     VkPresentInfoKHR present = *info;
@@ -56,87 +148,15 @@ static VkResult VKAPI_CALL at_vk_queue_present(VkQueue queue, const VkPresentInf
     capture_set_device_uuid(data->device_uuid);
     struct vk_swap_data *presented_swap = get_swap_data(data, info->pSwapchains[0]);
 
-    struct at_vk_cpu_state *cpu = at_vk_cpu_find(data->device);
-    const bool cpu_active = cpu && cpu->swap;
-    const bool use_cpu = capture_gpu_fallback_requested() || !data->valid || cpu_active;
-    if (cpu_active && presented_swap && cpu->swap != presented_swap) {
-        at_vk_cpu_release_swap(cpu);
-        capture_stop();
-    } else if (!cpu_active && data->cur_swap && presented_swap && data->cur_swap != presented_swap) {
-        vk_shtex_free(data);
-    }
+    if (first_present)
+        hlog("Vulkan present: tracked=%d index=%u images=%u capture_ready=%d init=%d",
+             presented_swap != NULL, info->pImageIndices[0],
+             presented_swap ? presented_swap->image_count : 0, capture_ready(), capture_should_init());
 
-    if (capture_should_stop()) {
-        if (cpu_active) at_vk_cpu_release_swap(cpu);
-        if (data->valid && !cpu_active) vk_capture(data, queue, &present);
-        else capture_stop();
-    } else if (use_cpu && presented_swap && capture_ready() && !cpu_active && data->cur_swap) {
-        vk_shtex_free(data);
-    }
+    if (!data->graphics_queue || !presented_swap || info->pImageIndices[0] >= presented_swap->image_count)
+        return data->funcs.QueuePresentKHR(queue, info);
 
-    cpu = at_vk_cpu_find(data->device);
-    const bool cpu_running = cpu && cpu->swap;
-    const bool fallback = capture_gpu_fallback_requested() || !data->valid || cpu_running;
-    bool gpu_frame_published = false;
-
-    if (fallback && presented_swap && !capture_should_stop() &&
-        (capture_ready() || capture_should_init())) {
-        if (!cpu_running) {
-            capture_stop();
-            if (!at_vk_cpu_init(data, presented_swap)) {
-                hlog("Vulkan CPU fallback initialization failed");
-                capture_stop();
-            } else {
-                data->valid = true;
-                capture_frame_capture_started();
-                capture_set_method("CPU");
-            }
-        }
-        cpu = at_vk_cpu_find(data->device);
-        if (cpu && cpu->swap == presented_swap)
-            (void)at_vk_cpu_collect(data, cpu, 0);
-        if (cpu && cpu->swap == presented_swap && !cpu->capture_pending &&
-            capture_frame_requested() &&
-            at_vk_cpu_capture(data, presented_swap, present.pImageIndices[0], 
-                              data->graphics_queue ? data->graphics_queue : queue, &present)) { }
-    } else {
-        const bool stopping = capture_should_stop();
-        const bool initializing = capture_should_init();
-        const bool requested = capture_ready() && capture_frame_requested();
-        const bool capture_now = stopping || initializing || requested;
-        if (data->valid && presented_swap && capture_now) {
-            VkQueue capture_queue = data->graphics_queue ? data->graphics_queue : queue;
-            if (present.waitSemaphoreCount <= MAX_PRESENT_SWAP_SEMAPHORE_COUNT) {
-                for (uint32_t i = 0; i < present.waitSemaphoreCount; ++i)
-                    semaphore_dst_stage_masks[i] = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT;
-            }
-            vk_capture(data, capture_queue, &present);
-            if (requested && !stopping && capture_ready() && data->cur_swap == presented_swap) {
-                struct vk_queue_data *capture_queue_data = get_queue_data(data, capture_queue);
-                if (capture_queue_data && capture_queue_data->frame_count > 0) {
-                    const uint32_t frame_index =
-                        (capture_queue_data->frame_index + capture_queue_data->frame_count - 1) %
-                        capture_queue_data->frame_count;
-                    struct vk_frame_data *frame = &capture_queue_data->frames[frame_index];
-                    if (frame->cmd_buffer_busy) {
-                        VkResult wait = data->funcs.WaitForFences(data->device, 1,
-                            &frame->fence, VK_TRUE, UINT64_MAX);
-                        gpu_frame_published = wait == VK_SUCCESS;
-                    }
-                }
-            }
-        }
-        if (!data->valid && presented_swap && !capture_should_stop() &&
-            at_vk_cpu_init(data, presented_swap)) {
-            data->valid = true;
-            capture_frame_capture_started();
-            capture_set_method("CPU");
-            cpu = at_vk_cpu_find(data->device);
-            if (cpu && capture_frame_requested())
-                at_vk_cpu_capture(data, presented_swap, present.pImageIndices[0],
-                                  data->graphics_queue ? data->graphics_queue : queue, &present);
-        }
-    }
+    const bool gpu_frame_published = at_vk_capture(data, presented_swap, &present);
 
     at_overlay_vk_draw(data, queue, &present);
     const VkResult result = data->funcs.QueuePresentKHR(queue, &present);
@@ -145,15 +165,32 @@ static VkResult VKAPI_CALL at_vk_queue_present(VkQueue queue, const VkPresentInf
     return result;
 }
 
+static VkResult VKAPI_CALL at_vk_create_swapchain(VkDevice device, const VkSwapchainCreateInfoKHR *info,
+                                                  const VkAllocationCallbacks *allocator, VkSwapchainKHR *swapchain)
+{
+    struct vk_data *data = get_device_data(device);
+    if (data->valid && !(info->imageUsage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
+        VkSwapchainCreateInfoKHR overlay = *info;
+        overlay.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+        if (data->funcs.CreateSwapchainKHR(device, &overlay, allocator, swapchain) == VK_SUCCESS) {
+            vk_track_swapchain(data, &overlay, allocator, *swapchain);
+            return VK_SUCCESS;
+        }
+    }
+
+    return OBS_CreateSwapchainKHR(device, info, allocator, swapchain);
+}
+
 static void VKAPI_CALL at_vk_destroy_swapchain(VkDevice device, VkSwapchainKHR swapchain, const VkAllocationCallbacks *allocator)
 {
     struct vk_data *data = get_device_data(device);
     struct at_vk_cpu_state *cpu = at_vk_cpu_find(device);
-    if (data && cpu && cpu->swap == get_swap_data(data, swapchain)) {
+    struct vk_swap_data *swap = data && data->valid ? get_swap_data(data, swapchain) : NULL;
+    if (swap && cpu && cpu->swap == swap) {
         at_vk_cpu_release_swap(cpu);
         capture_stop();
     }
-    if (data && data->cur_swap == get_swap_data(data, swapchain))
+    if (swap && data->cur_swap == swap)
         vk_shtex_free(data);
 
     at_overlay_vk_swapchain_destroyed(device, swapchain);
@@ -167,17 +204,26 @@ static void VKAPI_CALL at_vk_destroy_device(VkDevice device, const VkAllocationC
     OBS_DestroyDevice(device, allocator);
 }
 
-static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc_addr(VkDevice device, const char *name)
+static PFN_vkVoidFunction at_vk_device_hook(const char *name, PFN_vkVoidFunction original)
 {
-    if (!strcmp(name, "vkGetDeviceProcAddr"))
-        return (PFN_vkVoidFunction)at_vk_get_device_proc_addr;
+    if (!original) return NULL;
     if (!strcmp(name, "vkQueuePresentKHR"))
         return (PFN_vkVoidFunction)at_vk_queue_present;
+    if (!strcmp(name, "vkCreateSwapchainKHR"))
+        return (PFN_vkVoidFunction)at_vk_create_swapchain;
     if (!strcmp(name, "vkDestroySwapchainKHR"))
         return (PFN_vkVoidFunction)at_vk_destroy_swapchain;
     if (!strcmp(name, "vkDestroyDevice"))
         return (PFN_vkVoidFunction)at_vk_destroy_device;
-    return OBS_GetDeviceProcAddr(device, name);
+    return original;
+}
+
+static PFN_vkVoidFunction VKAPI_CALL at_vk_get_device_proc_addr(VkDevice device, const char *name)
+{
+    if (!strcmp(name, "vkGetDeviceProcAddr"))
+        return (PFN_vkVoidFunction)at_vk_get_device_proc_addr;
+
+    return at_vk_device_hook(name, OBS_GetDeviceProcAddr(device, name));
 }
 
 #include "overlay_input.h"
@@ -238,21 +284,13 @@ static PFN_vkVoidFunction VKAPI_CALL at_vk_get_instance_proc_addr(VkInstance ins
         return (PFN_vkVoidFunction)at_vk_get_device_proc_addr;
 
     PFN_vkVoidFunction original = OBS_GetInstanceProcAddr(instance, name);
-    if (instance && original) {
-        if (!strcmp(name, "vkQueuePresentKHR"))
-            return (PFN_vkVoidFunction)at_vk_queue_present;
-        if (!strcmp(name, "vkDestroySwapchainKHR"))
-            return (PFN_vkVoidFunction)at_vk_destroy_swapchain;
-        if (!strcmp(name, "vkDestroyDevice"))
-            return (PFN_vkVoidFunction)at_vk_destroy_device;
-    }
 #if HAVE_WAYLAND
     if (original && !strcmp(name, "vkCreateWaylandSurfaceKHR"))
         return (PFN_vkVoidFunction)at_vk_create_wayland_surface;
     if (original && !strcmp(name, "vkDestroySurfaceKHR"))
         return (PFN_vkVoidFunction)at_vk_destroy_surface;
 #endif
-    return original;
+    return instance ? at_vk_device_hook(name, original) : original;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL AT_Negotiate(VkNegotiateLayerInterface *nli)
