@@ -666,6 +666,24 @@ static void teardown(void)
     memset(&st, 0, sizeof(st));
 }
 
+__attribute__((destructor)) static void shutdown_wayland_input(void)
+{
+    if (!disconnect_callback_registered) return;
+
+    typedef void (*unregister_fn)(void (*)(void *));
+    unregister_fn unregister_callback = (unregister_fn)dlsym(
+        RTLD_DEFAULT, "at_overlay_wl_unregister_disconnect_callback");
+
+    if (unregister_callback)
+        unregister_callback(display_disconnect_callback);
+
+    pthread_mutex_lock(&g_lock);
+    if (st.display)
+        teardown();
+    
+    pthread_mutex_unlock(&g_lock);
+}
+
 static void forget_disconnected_display(void)
 {
     if (cap.hooked)

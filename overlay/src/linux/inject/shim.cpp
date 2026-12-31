@@ -145,6 +145,7 @@ static std::atomic<int> g_kb_hook_off{0};   // AT_OVERLAY_NO_WL_KEYBOARD: the Wa
 static std::atomic<int> g_x11_raw_off{0};   // AT_OVERLAY_NO_X11_RAW: the game's raw mouse input (X11) is left alone
 using WlDisconnectCallback = void (*)(void*);
 static pthread_mutex_t g_wl_disconnect_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t g_wl_dispatch_mutex = PTHREAD_MUTEX_INITIALIZER;
 static WlDisconnectCallback g_wl_disconnect_callbacks[8]{};
 static size_t g_wl_disconnect_callback_count = 0;
 static std::atomic<bool> g_main_load_attempted{false};
@@ -1507,6 +1508,20 @@ EXPORT void at_overlay_wl_register_disconnect_callback(WlDisconnectCallback call
     pthread_mutex_unlock(&g_wl_disconnect_mutex);
 }
 
+EXPORT void at_overlay_wl_unregister_disconnect_callback(WlDisconnectCallback callback)
+{
+    pthread_mutex_lock(&g_wl_dispatch_mutex);
+    pthread_mutex_lock(&g_wl_disconnect_mutex);
+    for (size_t i = 0; i < g_wl_disconnect_callback_count; ++i) {
+        if (g_wl_disconnect_callbacks[i] == callback) {
+            g_wl_disconnect_callbacks[i] = g_wl_disconnect_callbacks[--g_wl_disconnect_callback_count];
+            break;
+        }
+    }
+    pthread_mutex_unlock(&g_wl_disconnect_mutex);
+    pthread_mutex_unlock(&g_wl_dispatch_mutex);
+}
+
 EXPORT uint32_t at_overlay_wl_surface_scale_120(void* surface, unsigned width, unsigned height)
 {
     const char* source = nullptr;
@@ -1702,6 +1717,7 @@ EXPORT void wl_display_disconnect(void* display)
         cache.store(reinterpret_cast<void*>(real), std::memory_order_release);
     }
 
+    pthread_mutex_lock(&g_wl_dispatch_mutex);
     WlDisconnectCallback callbacks[8];
     size_t callback_count;
     pthread_mutex_lock(&g_wl_disconnect_mutex);
@@ -1711,6 +1727,8 @@ EXPORT void wl_display_disconnect(void* display)
 
     for (size_t i = 0; i < callback_count; ++i)
         callbacks[i](display);
+
+    pthread_mutex_unlock(&g_wl_dispatch_mutex);
     fractional_scale_clear();
     real(display);
 }

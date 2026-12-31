@@ -59,6 +59,7 @@
         wl_proxy_destroy;
         wl_display_disconnect;
         at_overlay_wl_register_disconnect_callback;
+        at_overlay_wl_unregister_disconnect_callback;
         at_overlay_wl_keyboard_block;
         at_overlay_wl_keyboard_has_focus;
         at_overlay_wl_input_ready;
