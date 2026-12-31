@@ -767,10 +767,23 @@ union wl_argument_layout {
 
 typedef void (*wl_fn)(void);
 
+static void* wayland_display_for(void* proxy)
+{
+    using GetDisplay = void* (*)(void*);
+    static const auto get_display = reinterpret_cast<GetDisplay>(wl_real("wl_proxy_get_display"));
+    return get_display && proxy ? get_display(proxy) : nullptr;
+}
+
 struct FractionalScaleCtx {
+    void* display;
     void* proxy;
     void* surface;
     void* viewport;
+    void* parent_surface;
+    void* subsurface;
+    void* xdg_surface;
+    int window_width, window_height;
+    int32_t source_width, source_height;
     wl_fn* original_listener;
     void* original_data;
     uint32_t scale_120;
@@ -833,21 +846,38 @@ static FractionalScaleCtx* viewport_scale_context(void* viewport)
 static void fractional_scale_remove(void* proxy)
 {
     pthread_mutex_lock(&g_kb_lock);
-    if (FractionalScaleCtx* context = fractional_scale_context(proxy, false))
-        context->proxy = nullptr, context->original_listener = nullptr,
-        context->original_data = nullptr, context->scale_120 = 0;
+    if (auto* context = fractional_scale_context(proxy, false)) {
+        // The surface can outlive its fractional scale listener
+        context->proxy = nullptr;
+        context->original_listener = nullptr;
+        context->original_data = nullptr;
+        if (!context->surface) *context = {};
+    }
     if (FractionalScaleCtx* context = viewport_scale_context(proxy))
         context->viewport = nullptr, context->destination_width = 0,
         context->destination_height = 0, context->source_crop = false;
+    for (auto& entry : g_fractional_scale_contexts) {
+        if (entry.used && entry.xdg_surface == proxy) {
+            entry.xdg_surface = nullptr;
+            entry.window_width = entry.window_height = 0;
+        }
+        if (entry.used && (entry.subsurface == proxy || entry.parent_surface == proxy)) {
+            entry.subsurface = nullptr;
+            entry.parent_surface = nullptr;
+        }
+    }
     if (FractionalScaleCtx* context = surface_scale_context(proxy, false))
         *context = {};
     pthread_mutex_unlock(&g_kb_lock);
 }
 
-static void fractional_scale_clear(void)
+static void fractional_scale_clear(void* display)
 {
     pthread_mutex_lock(&g_kb_lock);
-    std::memset(g_fractional_scale_contexts, 0, sizeof(g_fractional_scale_contexts));
+    for (auto& context : g_fractional_scale_contexts) {
+        if (context.used && context.display == display)
+            context = {};
+    }
     pthread_mutex_unlock(&g_kb_lock);
 }
 
@@ -860,6 +890,7 @@ static void fractional_scale_preferred(void* data, void* proxy, uint32_t scale_1
     pthread_mutex_lock(&g_kb_lock);
     if (context && context->used && context->proxy == proxy) {
         context->scale_120 = scale_120;
+        hlog("input: fractional scale %u/120 surface=%p", scale_120, context->surface);
         if (context->original_listener)
             original = context->original_listener[0];
         original_data = context->original_data;
@@ -879,22 +910,33 @@ static uint32_t surface_scale_for(void* surface, unsigned width, unsigned height
     uint32_t scale_120 = 0;
     *source = nullptr;
     pthread_mutex_lock(&g_kb_lock);
-    if (FractionalScaleCtx* context = surface_scale_context(surface, false)) {
-        if (context->scale_120 >= 60 && context->scale_120 <= 480) {
-            scale_120 = context->scale_120;
-            *source = "fractional-scale protocol";
-        } else if (context->viewport && !context->source_crop &&
-                   context->destination_width > 0 && context->destination_height > 0 &&
-                   width > 0 && height > 0) {
-            const double scale_x = (double)width / context->destination_width;
-            const double scale_y = (double)height / context->destination_height;
-            if (scale_x >= 0.5 && scale_x <= 4.0 && fabs(scale_x - scale_y) < 0.02) {
-                scale_120 = (uint32_t)(scale_x * 120.0 + 0.5);
-                *source = "surface viewport";
+    for (unsigned depth = 0; surface && !scale_120 && depth < 32; ++depth) {
+        auto* context = surface_scale_context(surface, false);
+        if (!context) break;
+        surface = context->parent_surface;
+        const int buffer_scale = context->buffer_scale_seen ? context->buffer_scale : 1;
+        const bool full_source = !context->source_crop ||
+            (int64_t(context->source_width) * buffer_scale == int64_t(width) * 256 &&
+             int64_t(context->source_height) * buffer_scale == int64_t(height) * 256);
+        const bool viewport = context->viewport && context->destination_width > 0 && context->destination_height > 0;
+        const int logical_width = viewport ? context->destination_width : context->window_width;
+        const int logical_height = viewport ? context->destination_height : context->window_height;
+        if (full_source && logical_width > 0 && logical_height > 0) {
+            const double scale = double(width) / logical_width;
+            const auto candidate = uint32_t(scale * 120.0 + 0.5);
+            if (candidate >= 60 && candidate <= 480 &&
+                fabs(logical_width * (candidate / 120.0) - width) <= 1.0 &&
+                fabs(logical_height * (candidate / 120.0) - height) <= 1.0) {
+                scale_120 = candidate;
+                *source = viewport ? "surface viewport" : "xdg window geometry";
             }
         }
+        if (!scale_120 && context->scale_120 >= 60 && context->scale_120 <= 480) {
+            scale_120 = context->scale_120;
+            *source = depth ? "parent fractional scale" : "fractional scale";
+        }
         if (!scale_120 && context->buffer_scale_seen && context->buffer_scale > 0 &&
-            context->buffer_scale <= 4) {
+            context->buffer_scale <= 4 && (!surface || context->buffer_scale > 1)) {
             scale_120 = (uint32_t)context->buffer_scale * 120;
             *source = "surface buffer scale";
         }
@@ -1510,6 +1552,7 @@ EXPORT void at_overlay_wl_register_disconnect_callback(WlDisconnectCallback call
 
 EXPORT void at_overlay_wl_unregister_disconnect_callback(WlDisconnectCallback callback)
 {
+    // Wait for any snapshot containing this callback before its library unloads
     pthread_mutex_lock(&g_wl_dispatch_mutex);
     pthread_mutex_lock(&g_wl_disconnect_mutex);
     for (size_t i = 0; i < g_wl_disconnect_callback_count; ++i) {
@@ -1526,6 +1569,12 @@ EXPORT uint32_t at_overlay_wl_surface_scale_120(void* surface, unsigned width, u
 {
     const char* source = nullptr;
     const uint32_t scale_120 = surface_scale_for(surface, width, height, &source);
+    static thread_local uint32_t last_scale = UINT32_MAX;
+    if (last_scale != scale_120) {
+        last_scale = scale_120;
+        hlog("input: Wayland surface %p scale %u/120 from %s", surface, scale_120,
+             source ? source : "unknown");
+    }
     return scale_120;
 }
 
@@ -1535,37 +1584,56 @@ static void* track_wayland_request(void* proxy, uint32_t opcode, uint32_t flags,
                                    const wl_argument_layout* args, uint32_t argument_count,
                                    void* result)
 {
-    void* surface = nullptr;
-    const bool fractional_create = object_interface->name &&
-        std::strcmp(object_interface->name, "wp_fractional_scale_manager_v1") == 0 && opcode == 1 &&
-        argument_count == 2 && message.signature && std::strcmp(message.signature, "no") == 0;
-    const bool viewport_create = object_interface->name &&
-        std::strcmp(object_interface->name, "wp_viewporter") == 0 && opcode == 1 &&
-        argument_count == 2 && message.signature && std::strcmp(message.signature, "no") == 0;
-    if (fractional_create)
-        surface = args[1].o;
-    else if (viewport_create)
-        surface = args[1].o;
+    const char* interface_name = object_interface->name;
+    if (!interface_name || !message.name) return result;
 
+    const bool fractional_create = std::strcmp(interface_name, "wp_fractional_scale_manager_v1") == 0 &&
+                                   std::strcmp(message.name, "get_fractional_scale") == 0;
+    const bool viewport_create = std::strcmp(interface_name, "wp_viewporter") == 0 &&
+                                 std::strcmp(message.name, "get_viewport") == 0;
+    const bool xdg_create = std::strcmp(interface_name, "xdg_wm_base") == 0 &&
+                            std::strcmp(message.name, "get_xdg_surface") == 0;
 
-    if ((fractional_create || viewport_create) && result && surface) {
+    if ((fractional_create || viewport_create || xdg_create) && result && argument_count == 2 && args[1].o) {
+        void* surface = args[1].o;
+        void* display = wayland_display_for(surface);
         pthread_mutex_lock(&g_kb_lock);
-        if (FractionalScaleCtx* context = surface_scale_context(surface, true)) {
-            if (!context->used)
-                *context = {};
+        if (auto* context = surface_scale_context(surface, true)) {
+            if (!context->used) *context = {};
             context->surface = surface;
+            context->display = display;
             context->used = true;
-            if (fractional_create)
-                context->proxy = result;
-            else
-                context->viewport = result;
+            if (fractional_create) context->proxy = result;
+            if (viewport_create) context->viewport = result;
+            if (xdg_create) context->xdg_surface = result;
         }
         pthread_mutex_unlock(&g_kb_lock);
-    }
-
-    const char* interface_name = object_interface->name;
-    if (interface_name && std::strcmp(interface_name, "wl_surface") == 0 &&
+        hlog("input: %s surface=%p object=%p display=%p", message.name, surface, result, display);
+    } else if (std::strcmp(interface_name, "xdg_surface") == 0 && std::strcmp(message.name, "set_window_geometry") == 0 && argument_count == 4) {
+        pthread_mutex_lock(&g_kb_lock);
+        for (auto& entry : g_fractional_scale_contexts) {
+            if (!entry.used || entry.xdg_surface != proxy) continue;
+            entry.window_width = args[2].i;
+            entry.window_height = args[3].i;
+            break;
+        }
+        pthread_mutex_unlock(&g_kb_lock);
+    } else if (interface_name && std::strcmp(interface_name, "wl_subcompositor") == 0 &&
+        message.name && std::strcmp(message.name, "get_subsurface") == 0 && result && argument_count == 3) {
+        void* display = wayland_display_for(args[1].o);
+        pthread_mutex_lock(&g_kb_lock);
+        if (auto* context = surface_scale_context(args[1].o, true)) {
+            if (!context->used) *context = {};
+            if (!context->display) context->display = display;
+            context->used = true;
+            context->surface = args[1].o;
+            context->parent_surface = args[2].o;
+            context->subsurface = result;
+        }
+        pthread_mutex_unlock(&g_kb_lock);
+    } else if (interface_name && std::strcmp(interface_name, "wl_surface") == 0 &&
         message.name && std::strcmp(message.name, "set_buffer_scale") == 0 && argument_count == 1) {
+        void* display = wayland_display_for(proxy);
         pthread_mutex_lock(&g_kb_lock);
         if (FractionalScaleCtx* context = surface_scale_context(proxy, true)) {
             if (!context->used)
@@ -1573,6 +1641,7 @@ static void* track_wayland_request(void* proxy, uint32_t opcode, uint32_t flags,
             context->surface = proxy;
             context->buffer_scale = args[0].i;
             context->buffer_scale_seen = true;
+            if (!context->display) context->display = display;
             context->used = true;
         }
         pthread_mutex_unlock(&g_kb_lock);
@@ -1582,7 +1651,10 @@ static void* track_wayland_request(void* proxy, uint32_t opcode, uint32_t flags,
             if (std::strcmp(message.name, "set_destination") == 0 && argument_count == 2) {
                 context->destination_width = args[0].i;
                 context->destination_height = args[1].i;
+                hlog("input: viewport surface=%p destination=%dx%d", context->surface, args[0].i, args[1].i);
             } else if (std::strcmp(message.name, "set_source") == 0 && argument_count == 4) {
+                context->source_width = args[0].f == 0 ? args[2].f : 0;
+                context->source_height = args[1].f == 0 ? args[3].f : 0;
                 const int32_t unset = -256;
                 context->source_crop = args[0].f != unset || args[1].f != unset ||
                                        args[2].f != unset || args[3].f != unset;
@@ -1727,9 +1799,8 @@ EXPORT void wl_display_disconnect(void* display)
 
     for (size_t i = 0; i < callback_count; ++i)
         callbacks[i](display);
-
     pthread_mutex_unlock(&g_wl_dispatch_mutex);
-    fractional_scale_clear();
+    fractional_scale_clear(display);
     real(display);
 }
 
@@ -1780,6 +1851,7 @@ EXPORT int wl_proxy_add_listener(void* proxy, wl_fn* implementation, void* data)
     // not a keyboard, or not known to be one: the listener is the game's own, untouched
     const char* cls = real_class ? real_class(proxy) : nullptr;
     if (cls && std::strcmp(cls, "wp_fractional_scale_v1") == 0) {
+        void* display = wayland_display_for(proxy);
         pthread_mutex_lock(&g_kb_lock);
         FractionalScaleCtx* context = fractional_scale_context(proxy, true);
         if (context) {
@@ -1788,6 +1860,7 @@ EXPORT int wl_proxy_add_listener(void* proxy, wl_fn* implementation, void* data)
             context->proxy = proxy;
             context->original_listener = implementation;
             context->original_data = data;
+            if (!context->display) context->display = display;
             context->used = true;
         }
         pthread_mutex_unlock(&g_kb_lock);

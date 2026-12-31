@@ -278,8 +278,9 @@ void feed_wayland(ImGuiIO& io, void* wl_display, void* wl_surface, unsigned widt
     static uint32_t prev_buttons = 0;
     if (st.same_screen != prev_inside) {
         prev_inside = st.same_screen;
-        hlog("input: the pointer %s the game's window at %d,%d (scale %.2f)", st.same_screen ? "entered" : "left",
-             st.x, st.y, scale);
+        hlog("input: pointer %s at %d,%d logical, %.1f,%.1f pixels, frame %ux%u scale %.3f",
+             st.same_screen ? "entered" : "left", st.x, st.y, st.x * scale, st.y * scale,
+             width, height, scale);
     }
     if (st.buttons != prev_buttons) {
         prev_buttons = st.buttons;
