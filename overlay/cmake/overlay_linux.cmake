@@ -167,6 +167,7 @@ function(at_overlay_add_linux BITNESS)
 
     add_library(at_overlay_shim_linux_${BITNESS} SHARED
         ${AT_OVERLAY_LINUX_INJECT}/shim.cpp
+        ${AT_OVERLAY_LINUX_INJECT}/wayland_color.cpp
         ${AT_OVERLAY_LINUX_INJECT}/elfhacks.c
         ${NOTE_SHIM}
     )

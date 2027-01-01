@@ -162,13 +162,47 @@ float srgb_decode(float c)
     return (c <= 0.04045f) ? (c / 12.92f) : powf((c + 0.055f) / 1.055f, 2.4f);
 }
 
-void linearize_draw_data_colors(ImDrawData* draw)
+// UI white at 203 cd/m² in HDR10, encoded with ST 2084
+float encode_pq(float linear)
 {
+    const float p = powf(linear * 0.0203f, 2610.0f / 16384.0f);
+    return powf((3424.0f + 2413.0f * 32.0f * p) /
+                (4096.0f + 2392.0f * 32.0f * p), 2523.0f / 32.0f);
+}
+
+float encode_hlg(float linear)
+{
+    const float l = linear * 0.265f;
+    return l <= 1.0f / 12.0f ? sqrtf(3.0f * l) :
+        0.17883277f * logf(12.0f * l - 0.28466892f) + 0.55991073f;
+}
+
+ImU32 overlay_color(ImU32 color, VkColorSpaceKHR space)
+{
+    const ImVec4 c = ImGui::ColorConvertU32ToFloat4(color);
+    const float r = srgb_decode(c.x), g = srgb_decode(c.y), b = srgb_decode(c.z);
+    ImVec4 out(r, g, b, c.w);
+    if (space == VK_COLOR_SPACE_HDR10_ST2084_EXT || space == VK_COLOR_SPACE_HDR10_HLG_EXT) {
+        // Linear sRGB to BT.2020
+        const auto encode = space == VK_COLOR_SPACE_HDR10_ST2084_EXT ? encode_pq : encode_hlg;
+        out.x = encode(0.6274f * r + 0.3293f * g + 0.0433f * b);
+        out.y = encode(0.0691f * r + 0.9195f * g + 0.0114f * b);
+        out.z = encode(0.0164f * r + 0.0880f * g + 0.8956f * b);
+    }
+    return ImGui::ColorConvertFloat4ToU32(out);
+}
+
+void convert_draw_colors(ImDrawData* draw, VkColorSpaceKHR space)
+{
+    ImU32 previous = 0, converted = 0;
     for (int n = 0; n < draw->CmdListsCount; ++n) {
         ImDrawList* list = draw->CmdLists[n];
         for (ImDrawVert& v : list->VtxBuffer) {
-            const ImVec4 c = ImGui::ColorConvertU32ToFloat4(v.col);
-            v.col = ImGui::ColorConvertFloat4ToU32(ImVec4(srgb_decode(c.x), srgb_decode(c.y), srgb_decode(c.z), c.w));
+            if (v.col != previous) {
+                previous = v.col;
+                converted = overlay_color(previous, space);
+            }
+            v.col = converted;
         }
     }
 }
@@ -497,7 +531,10 @@ extern "C" void at_overlay_vk_draw(struct vk_data* data, VkQueue queue, VkPresen
 
     ImDrawData* draw = ImGui::GetDrawData();
     if (!draw) return;
-    if (c->swapIsSrgb) linearize_draw_data_colors(draw);
+    if (c->swapIsSrgb || bi.color_space == VK_COLOR_SPACE_HDR10_ST2084_EXT ||
+        bi.color_space == VK_COLOR_SPACE_HDR10_HLG_EXT ||
+        bi.color_space == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)
+        convert_draw_colors(draw, bi.color_space);
 
     auto& f = c->frames[c->frameIdx % OverlayCtx::kFramesInFlight];
     c->frameIdx++;

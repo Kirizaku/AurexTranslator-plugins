@@ -22,12 +22,14 @@
  * Capture creation, image export, barriers, and QueueSubmit remain upstream
  * This file supplies the AT protocol bridge and overlay renderer hooks
  */
- 
+
 #include <pthread.h>
+#include <dlfcn.h>
 #include "../../../../third_party/obs-vkcapture/vklayer.c"
-extern bool capture_write_frame(int, int, const void *, int);
+extern bool capture_write_frame_color(int, int, const void *, int, uint32_t);
 extern void capture_frame_delivered(void);
 extern bool capture_frame_requested(void);
+static VkColorSpaceKHR at_vk_color_space(const struct vk_swap_data *swap);
 #include "vulkan_cpu_fallback.inc"
 
 #include "overlay_bridge.h"
@@ -41,6 +43,23 @@ extern bool capture_gpu_fallback_requested(void);
 extern void capture_frame_capture_started(void);
 extern void capture_set_method(const char *method);
 extern void capture_set_device_uuid(const uint8_t uuid[16]);
+
+extern uint32_t capture_gpu_color_space(void);
+
+static VkColorSpaceKHR at_vk_color_space(const struct vk_swap_data *swap)
+{
+    if (swap->color_space != VK_COLOR_SPACE_PASS_THROUGH_EXT)
+        return swap->color_space;
+
+    typedef uint32_t (*color_space_fn)(void *);
+    static _Thread_local color_space_fn get_space;
+    static _Thread_local bool resolved;
+    if (!resolved) {
+        get_space = (color_space_fn)dlsym(RTLD_DEFAULT, "at_overlay_wl_surface_color_space");
+        resolved = true;
+    }
+    return get_space ? (VkColorSpaceKHR)get_space((void *)(uintptr_t)swap->winid) : VK_COLOR_SPACE_PASS_THROUGH_EXT;
+}
 
 static bool at_vk_wait_for_frame(struct vk_data *data)
 {
@@ -57,13 +76,17 @@ static bool at_vk_wait_for_frame(struct vk_data *data)
 static bool at_vk_capture_gpu(struct vk_data *data, struct vk_swap_data *swap,
                               VkPresentInfoKHR *present)
 {
+    const VkColorSpaceKHR space = at_vk_color_space(swap);
     if (capture_should_init()) {
         // AT reads BGRA8, so convert 16-bit UNORM on the GPU before export
         const VkFormat format = swap->format == VK_FORMAT_R16G16B16A16_UNORM
             ? VK_FORMAT_B8G8R8A8_UNORM : swap->format;
 
-        if (!vk_shtex_init(data, swap, format, swap->color_space))
+        if (!vk_shtex_init(data, swap, format, space))
             return false;
+    } else if (space != capture_gpu_color_space()) {
+        hlog("Vulkan surface color_space=%d", space);
+        vk_shtex_send(swap, space);
     }
 
     return capture_ready() && vk_shtex_capture(data, &data->funcs, swap, 0,

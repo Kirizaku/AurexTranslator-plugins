@@ -31,6 +31,7 @@ struct at_vk_cpu_state {
     VkSemaphore *present_semaphores;
     uint32_t present_semaphore_count;
     bool capture_pending;
+    VkColorSpaceKHR pending_color_space;
     struct vk_swap_data *swap;
     PFN_vkMapMemory MapMemory;
     PFN_vkUnmapMemory UnmapMemory;
@@ -253,9 +254,9 @@ static bool at_vk_cpu_collect(struct vk_data *data, struct at_vk_cpu_state *s,
     s->capture_pending = false;
     struct vk_swap_data *swap = s->swap;
     if (!swap || !s->mapped ||
-        !capture_write_frame((int)swap->image_extent.width,
+        !capture_write_frame_color((int)swap->image_extent.width,
             (int)swap->image_extent.height,
-            (const uint8_t *)s->mapped + s->offset, (int)s->row_pitch)) {
+            (const uint8_t *)s->mapped + s->offset, (int)s->row_pitch, s->pending_color_space)) {
         return false;
     }
 
@@ -383,6 +384,7 @@ static bool at_vk_cpu_capture(struct vk_data *data, struct vk_swap_data *swap,
     /* Keep the application’s present semaphore chain intact */
     present->waitSemaphoreCount = 1;
     present->pWaitSemaphores = &s->present_semaphores[image_index];
+    s->pending_color_space = at_vk_color_space(swap);
     s->capture_pending = true;
     return true;
 }

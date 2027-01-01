@@ -75,6 +75,7 @@ static struct {
     bool frame_capture_allowed;
     bool capturing;
     bool gpu_fallback_requested;
+    uint32_t gpu_color_space;
     bool device_uuid_valid;
     uint8_t device_uuid[16];
 } data;
@@ -601,7 +602,7 @@ static bool ensure_frame_mapping(void)
     return true;
 }
 
-bool capture_write_frame(int width, int height, const void *bgra_top_down, int src_pitch)
+bool capture_write_frame_color(int width, int height, const void *bgra_top_down, int src_pitch, uint32_t color_space)
 {
     int64_t abs_pitch = src_pitch;
     if (abs_pitch < 0) abs_pitch = -abs_pitch;
@@ -634,9 +635,15 @@ bool capture_write_frame(int width, int height, const void *bgra_top_down, int s
     hdr->height = (uint32_t)height;
     hdr->stride = (uint32_t)dst_pitch;
     hdr->format = AT_OVERLAY_FRAME_FORMAT_BGRA8;
+    hdr->reserved[1] = color_space;
     hdr->frame_counter++;
     __atomic_store_n(sequence, seq + 2u, __ATOMIC_RELEASE);
     return true;
+}
+
+bool capture_write_frame(int width, int height, const void *pixels, int pitch)
+{
+    return capture_write_frame_color(width, height, pixels, pitch, 0);
 }
 
 static void ensure_frame_sems(void)
@@ -654,6 +661,11 @@ static void ensure_frame_sems(void)
         if (frame.ready_sem == SEM_FAILED) frame.ready_sem = NULL;
     }
 
+}
+
+uint32_t capture_gpu_color_space(void)
+{
+    return data.gpu_color_space;
 }
 
 void capture_init_shtex(int width, int height, int format, int strides[4],
@@ -696,6 +708,7 @@ void capture_init_shtex(int width, int height, int format, int strides[4],
         return;
     }
 
+    data.gpu_color_space = color_space;
     ensure_frame_sems();
     data.capturing = true;
     capture_set_method("GPU");

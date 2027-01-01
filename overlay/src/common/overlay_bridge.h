@@ -38,6 +38,7 @@ struct at_bridge_info {
     VkSwapchainKHR   swapchain;
     VkExtent2D       extent;
     VkFormat         format;
+    VkColorSpaceKHR  color_space;
     uint32_t         image_count;
     const VkImage*   images;
     PFN_vkGetDeviceProcAddr   gdpa;

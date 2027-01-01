@@ -65,5 +65,6 @@
         at_overlay_wl_input_ready;
         at_overlay_wl_pointer_block;
         at_overlay_wl_surface_scale_120;
+        at_overlay_wl_surface_color_space;
     local: *;
 };

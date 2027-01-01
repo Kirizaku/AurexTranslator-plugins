@@ -37,6 +37,7 @@ bool at_bridge_collect(const struct vk_data *data, VkSwapchainKHR sc, struct at_
     out->swapchain = sc;
     out->extent = swap->image_extent;
     out->format = swap->format;
+    out->color_space = at_vk_color_space(swap);
     out->image_count = swap->image_count;
     out->images = swap->swap_images;
     out->gdpa = data->funcs.GetDeviceProcAddr;

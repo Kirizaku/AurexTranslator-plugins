@@ -76,6 +76,7 @@ Design notes:
 */
 
 #include <X11/Xlib.h>
+#include "wayland_color.h"
 #include <atomic>
 #include <chrono>
 #include <cstdarg>
@@ -752,17 +753,6 @@ struct wl_interface_layout {
     const wl_message_layout* methods;
     int event_count;
     const wl_message_layout* events;
-};
-
-union wl_argument_layout {
-    int32_t i;
-    uint32_t u;
-    int32_t f;
-    const char* s;
-    void* o;
-    uint32_t n;
-    void* a;
-    int32_t h;
 };
 
 typedef void (*wl_fn)(void);
@@ -1565,6 +1555,11 @@ EXPORT void at_overlay_wl_unregister_disconnect_callback(WlDisconnectCallback ca
     pthread_mutex_unlock(&g_wl_dispatch_mutex);
 }
 
+EXPORT uint32_t at_overlay_wl_surface_color_space(void* surface)
+{
+    return WaylandColor::colorSpace(surface);
+}
+
 EXPORT uint32_t at_overlay_wl_surface_scale_120(void* surface, unsigned width, unsigned height)
 {
     const char* source = nullptr;
@@ -1586,6 +1581,10 @@ static void* track_wayland_request(void* proxy, uint32_t opcode, uint32_t flags,
 {
     const char* interface_name = object_interface->name;
     if (!interface_name || !message.name) return result;
+    if (std::strncmp(interface_name, "wp_color_", 9) == 0 ||
+        std::strcmp(interface_name, "wp_image_description_creator_params_v1") == 0)
+        WaylandColor::request(proxy, interface_name, message.name, args, argument_count,
+                              result, result ? wayland_display_for(result) : nullptr);
 
     const bool fractional_create = std::strcmp(interface_name, "wp_fractional_scale_manager_v1") == 0 &&
                                    std::strcmp(message.name, "get_fractional_scale") == 0;
@@ -1662,8 +1661,10 @@ static void* track_wayland_request(void* proxy, uint32_t opcode, uint32_t flags,
         }
         pthread_mutex_unlock(&g_kb_lock);
     }
-    if (flags & 1u)
+    if (flags & 1u) {
+        WaylandColor::remove(proxy);
         fractional_scale_remove(proxy);
+    }
     return result;
 }
 
@@ -1770,6 +1771,7 @@ EXPORT void wl_proxy_destroy(void* proxy)
     }
 
     PtrCtx* removed = pointer_contexts_for_destroy(proxy);
+    WaylandColor::remove(proxy);
     fractional_scale_remove(proxy);
     real(proxy);
     free_pointer_contexts(removed);
@@ -1800,6 +1802,7 @@ EXPORT void wl_display_disconnect(void* display)
     for (size_t i = 0; i < callback_count; ++i)
         callbacks[i](display);
     pthread_mutex_unlock(&g_wl_dispatch_mutex);
+    WaylandColor::clear(display);
     fractional_scale_clear(display);
     real(display);
 }
@@ -3477,6 +3480,7 @@ static void* our_hook_for(const char* name, void* caller)
     M(at_overlay_wl_keyboard_has_focus);
     M(at_overlay_wl_input_ready);
     M(at_overlay_wl_surface_scale_120);
+    M(at_overlay_wl_surface_color_space);
     M(XISelectEvents);
     M(XIGrabDevice);
     M(XIUngrabDevice);
