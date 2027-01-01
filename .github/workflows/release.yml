@@ -147,6 +147,7 @@ jobs:
             cp COPYING.* "$1/licenses/"
             cp overlay/NOTICE "$1/licenses/NOTICE-overlay"
             cp data/THIRD-PARTY-LICENSES "$1/licenses/"
+            cp engines/textractor/NOTICE "$1/licenses/NOTICE-textractor"
           }
 
           # windows.tar.gz: plugins/ + README_EN.txt + README_RU.txt + licenses/
@@ -161,13 +162,7 @@ jobs:
           # linux.tar.gz
           mkdir -p pkg/linux
           cp -a artifacts/linux/plugins pkg/linux/
-          for platform in windows linux; do
-            dest="pkg/$platform/plugins/bin/textractor"
-            mkdir -p "$dest"
-            cp engines/textractor/third_party/LICENSE "$dest/"
-            cp engines/textractor/NOTICE "$dest/"
-            cp engines/textractor/third_party/texthook/minhook/LICENSE.txt "$dest/MinHook-LICENSE.txt"
-          done
+          mkdir -p pkg/linux/plugins/bin/textractor
           for arch in x86 x64; do
             cp -a "artifacts/win-$arch/plugins/bin/textractor/$arch" pkg/linux/plugins/bin/textractor/
           done

@@ -1,14 +1,26 @@
-libat-textractor — GPL-3.0-or-later (see LICENSE)
+=============================================================================
+                              libat-textractor
+=============================================================================
 
-Textractor — GPL-3.0 (third_party/LICENSE)
-https://github.com/Artikash/Textractor
-Revision df5b830d1757a66aa162f8081e99d42c9bd50488
-The host, texthook, shared headers and text.cpp are included for the Windows
-runtime. The local CMake project builds the CLI and hook library. The local CLI limits
-command length and parses process IDs as unsigned integers.
+License: GPL-3.0-or-later. See LICENSE for the full text.
 
-MinHook — BSD-2-Clause (third_party/texthook/minhook/LICENSE.txt)
-https://github.com/TsudaKageyu/minhook
-Revision 423d1e45af2ed2719a5c31e990e935ef301ed9c3
-The bundled license also covers the Hacker Disassembler Engine.
-The bundled MinHook trampoline uses the shared HDE sources in include/hook/hde.
+  - Textractor — GPL-3.0
+    https://github.com/Artikash/Textractor
+    Upstream commit df5b830d1757a66aa162f8081e99d42c9bd50488.
+    The Windows runtime uses the host, texthook, shared headers and text.cpp
+    from third_party/. The local CMake project builds the CLI and
+    hook library. The CLI limits command length and parses process IDs as
+    unsigned integers.
+
+
+Bundled / required third-party code
+------------------------------------------------------------------------
+
+  - MinHook — BSD-2-Clause
+    https://github.com/TsudaKageyu/minhook
+    Copyright (C) 2009-2017 Tsuda Kageyu.
+    Bundled in third_party/texthook/minhook
+    (upstream commit 423d1e45af2ed2719a5c31e990e935ef301ed9c3).
+    The trampoline uses the shared Hacker Disassembler Engine sources in
+    ../../include/hook/hde. See ../../data/THIRD-PARTY-LICENSES for the HDE
+    license (section 1) and the MinHook license (section 11).
