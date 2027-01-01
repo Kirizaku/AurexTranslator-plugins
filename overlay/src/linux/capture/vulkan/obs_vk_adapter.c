@@ -23,6 +23,10 @@
  * This file supplies the AT protocol bridge and overlay renderer hooks
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+
 #include <pthread.h>
 #include <dlfcn.h>
 #include "../../../../third_party/obs-vkcapture/vklayer.c"
