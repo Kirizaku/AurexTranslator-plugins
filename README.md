@@ -6,16 +6,17 @@ A collection of plugins for Aurex Translator — a cross-platform real-time text
 
 ```
 aurextranslator-plugins/
-├── 📁 example/    # Basic plugin example and test target
-├── 📁 injector/   # libat-injector: wrapper library for managing at-injector
-│ └── 📁 bin/      # at-injector: CLI utility for loading/unloading libraries
-├── 📁 games/      # Game-specific plugins
-│ └── 📁 imhhw/    # If My Heart Had Wings
-├── 📁 engines/    # Engine-specific plugins
-│ ├── 📁 renpy/    # Ren'Py visual novel engine
-│ ├── 📁 kirikiri/ # KiriKiri / KiriKiriZ visual novel engine
-│ └── 📁 unity/    # Unity games (Mono and IL2CPP)
-├── 📁 overlay/    # libat-overlay: in-game overlay (translated text over the game, frame capture)
+├── 📁 example/      # Basic plugin example and test target
+├── 📁 injector/     # libat-injector: wrapper library for managing at-injector
+│ └── 📁 bin/        # at-injector: CLI utility for loading/unloading libraries
+├── 📁 games/        # Game-specific plugins
+│ └── 📁 imhhw/      # If My Heart Had Wings
+├── 📁 engines/      # Engine-specific plugins
+│ ├── 📁 renpy/      # Ren'Py visual novel engine
+│ ├── 📁 kirikiri/   # KiriKiri / KiriKiriZ visual novel engine
+│ ├── 📁 unity/      # Unity games (Mono and IL2CPP)
+│ └── 📁 textractor/ # Textractor for Windows games, including Wine and Proton
+├── 📁 overlay/      # libat-overlay: in-game overlay (translated text over the game, frame capture)
 ```
 
 

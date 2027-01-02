@@ -12,6 +12,8 @@ plugins/
   libat-renpy_x64.dll, _x86.dll     - Ren'Py engine games
   libat-kirikiri_x86.dll            - KiriKiri / KiriKiriZ engine games
   libat-unity_x64.dll, _x86.dll     - Unity games (Mono and IL2CPP)
+  libat-textractor.dll              - Windows games
+  bin/textractor/x86/, x64/         - TextractorCLI.exe, texthook.dll, metadata.json
 
   In-game overlay (shows translated text over D3D9-12, OpenGL and Vulkan games,
   captures the image for OCR):
@@ -31,7 +33,6 @@ Hook:
 2. In Aurex Translator go to: Text Processing -> HOOK
 3. Select the game or engine from the list
 Text will be captured and translated automatically.
-Each game/engine requires a separate plugin.
 
 Overlay:
 1. Vulkan games only: in Aurex Translator go to Output -> "In-game overlay" tab -> "Vulkan layer" -> Install.

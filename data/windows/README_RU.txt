@@ -12,6 +12,8 @@ plugins/
   libat-renpy_x64.dll, _x86.dll     - Игры на движке Ren'Py
   libat-kirikiri_x86.dll            - Игры на движке KiriKiri / KiriKiriZ
   libat-unity_x64.dll, _x86.dll     - Игры на Unity (Mono и IL2CPP)
+  libat-textractor.dll              - Игры Windows
+  bin/textractor/x86/, x64/         - TextractorCLI.exe, texthook.dll, metadata.json
 
   Оверлей в игре (показывает перевод в играх на D3D9-12, OpenGL и Vulkan,
   захватывает изображение для OCR):
@@ -31,7 +33,6 @@ Hook:
 2. В Aurex Translator перейдите: Обработка текста -> HOOK
 3. Выберите игру или движок из списка
 Текст будет перехватываться и переводиться автоматически.
-Для каждой игры/движка нужен отдельный плагин.
 
 Оверлей:
 1. Только для игр на Vulkan: в Aurex Translator перейдите Вывод -> вкладка «Оверлей в игре» -> «Слой Vulkan» -> «Установить».

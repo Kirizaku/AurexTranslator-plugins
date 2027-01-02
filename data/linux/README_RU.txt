@@ -4,19 +4,21 @@ Aurex Translator Plugins (Linux)
 Структура:
 ----------------------
 plugins/
-  libat-injector.so            - Библиотека-обертка (нужна всем hook-плагинам)
-  bin/at-injector_x64, _x86    - Утилита внедрения (64/32-bit)
+  libat-injector.so                    - Библиотека-обертка (нужна всем hook-плагинам)
+  bin/at-injector_x64, _x86            - Утилита внедрения (64/32-bit)
 
   Hook-плагины (перехват текста игр):
-  libat-imhhw.so               - If My Heart Had Wings
-  libat-renpy_x64.so, _x86.so  - Игры на движке Ren'Py
-  libat-kirikiri_x86.so        - Игры на движке KiriKiri / KiriKiriZ
-  libat-unity_x64.so, _x86.so  - Игры на Unity (Mono и IL2CPP)
+  libat-imhhw.so                       - If My Heart Had Wings
+  libat-renpy_x64.so, _x86.so          - Игры на движке Ren'Py
+  libat-kirikiri_x86.so                - Игры на движке KiriKiri / KiriKiriZ
+  libat-unity_x64.so, _x86.so          - Игры на Unity (Mono и IL2CPP)
+  libat-textractor.so                  - Игры Windows через Wine или Proton
+  bin/textractor/x86/, x64/            - TextractorCLI.exe, texthook.dll, metadata.json
 
   Оверлей в игре (показывает перевод, захватывает изображение для OCR):
-  libat-overlay-vulkan_x64.so, _x86.so    - Игры на Vulkan
-  libat-overlay-opengl_x64.so, _x86.so    - Игры на OpenGL
-  libat-overlay-shim_x64.so, _x86.so      - Лаунчер: включает оверлей в играх, запущенных через него
+  libat-overlay-vulkan_x64.so, _x86.so - Игры на Vulkan
+  libat-overlay-opengl_x64.so, _x86.so - Игры на OpenGL
+  libat-overlay-shim_x64.so, _x86.so   - Лаунчер: включает оверлей в играх, запущенных через него
 
 ----------------------
 Установка:
@@ -36,7 +38,6 @@ Hook:
 2. В Aurex Translator перейдите: Обработка текста -> HOOK
 3. Выберите игру или движок из списка
 Текст будет перехватываться и переводиться автоматически.
-Для каждой игры/движка нужен отдельный плагин.
 
 Оверлей:
 1. В Aurex Translator перейдите: Вывод -> вкладка «Оверлей в игре» -> «Запуск Vulkan/OpenGL» -> «Установить»
